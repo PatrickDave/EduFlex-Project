@@ -1031,6 +1031,36 @@ correct answer to a request with no path; any status at all proves reachability.
 it.** The fallback is the laptop, which is why `AI-OPTIONS.md` and the demo
 rehearsal keep it as the machine of record.
 
+**MEASURED, 29 November 2026: InfinityFree does NOT block outbound HTTPS on
+this account.** The check ran on the server and reported
+`generativelanguage.googleapis.com reachable (HTTP 404)` and
+`smtp.gmail.com:587 220 received`. The forum threads warning that outbound
+cURL is blocked do not apply here. The companion can answer live from the
+public site.
+
+Also learned from that run, about the host itself: PHP 8.4.28, `gd` present
+(it is absent on the laptop), `max_execution_time` 60 seconds, and
+`upload_max_filesize` 20M with `post_max_size` 30M. So uploads really cap at
+20 MB there, which `upload_limit_label()` now states on the screen by itself,
+and post being the larger of the two means the discarded-body bug cannot
+trigger on that host.
+
+**The same run exposed a bug in the check, and it is the "cries wolf" lesson
+a second time.** `$root` was `dirname(__DIR__)`, which is correct from
+`tools/` and WRONG from the web root, where DEPLOY.md tells you to copy the
+file on shared hosting: there it points at the parent of `htdocs`. The report
+claimed eight assets, both config files, `storage/.htaccess` and the database
+were all missing, on a server where every one of them was present and
+serving. **The giveaway was "0 PHP files scanned"**: not a site with problems,
+a script looking in the wrong place. `$root` now detects which of the two
+places it is in, and the script refuses to report at all when the directory
+holds neither `index.php` nor `includes/`, rather than printing forty
+confident false failures.
+
+**It now probes BOTH providers when there is no `AI_BASE_URL` to go on**,
+because a host can allow one and block another, and the first version tested
+only Google's endpoint while the question was about OpenAI's.
+
 ## The upload ceiling, raised to 50 MB
 
 29 November 2026, at Patrick's request: materials bigger than 20 MB need

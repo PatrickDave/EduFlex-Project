@@ -32,7 +32,33 @@ if (!$cli) {
     }
 }
 
-$root = dirname(__DIR__);
+/* Where the site actually is.
+ *
+ * This script normally lives in tools/, so dirname(__DIR__) is the project
+ * root. But DEPLOY.md tells you to copy it to the WEB root on shared hosting,
+ * because there is no shell there, and then dirname(__DIR__) is the parent of
+ * htdocs: a directory outside the site that contains none of it.
+ *
+ * On 29 November 2026 that produced a report claiming eight assets, both
+ * config files, storage/.htaccess and the database were all missing, on a
+ * server where every one of them was present and serving. The giveaway was
+ * "0 PHP files scanned": not a site with problems, a script looking in the
+ * wrong place. A check that cries wolf is worse than no check. */
+$root = basename(__DIR__) === 'tools' ? dirname(__DIR__) : __DIR__;
+/* And refuse to report at all when the root is clearly not EduFlex. Forty
+ * confident FAIL lines about a directory that was never the site send
+ * somebody re-uploading files that are already there. */
+if (!is_file("$root/index.php") && !is_dir("$root/includes")) {
+    echo "EduFlex deployment check\n========================\n\n";
+    echo "STOPPED. This script is looking in:\n\n    $root\n\n";
+    echo "That directory holds neither index.php nor includes/, so it is not\n";
+    echo "where EduFlex is installed, and every check below would report a\n";
+    echo "false failure.\n\n";
+    echo "Put this file either in the project's tools/ directory, or directly\n";
+    echo "in the web root beside index.php. Nowhere else.\n";
+    exit(1);
+}
+
 $pass = 0;
 $warn = 0;
 $fail = 0;
@@ -449,50 +475,62 @@ section('Outbound network (what free hosts block)');
 
    Only the host is contacted, never a completion, so this costs no quota and
    needs no key. Any HTTP status proves the connection was made. */
-$providerHost = 'https://generativelanguage.googleapis.com/';
-if (defined('AI_DRIVER') && AI_DRIVER === 'openai-compatible' && defined('AI_BASE_URL')) {
+/* Which host or hosts to try.
+ *
+ * Probed even when the driver is mock, and even when config/ai.php is not
+ * there at all. "Can this host reach a provider" is precisely the question
+ * you need answered BEFORE putting a funded key on a public server, and the
+ * check used to skip it in exactly those two states. InfinityFree's own forum
+ * carries staff answers in both directions about whether outbound cURL is
+ * blocked, so the only trustworthy answer is one measured from the account.
+ *
+ * With no AI_BASE_URL to go on, BOTH known providers are tried, because a
+ * host can allow one and block another and "something was reachable" is not
+ * the question. Only the host is contacted, never a completion, so this costs
+ * no quota and needs no key. */
+$driverIsMock = !defined('AI_DRIVER') || AI_DRIVER === 'mock';
+
+$providerHosts = [];
+if (defined('AI_BASE_URL')) {
     $parts = parse_url((string) AI_BASE_URL);
     if (!empty($parts['host'])) {
-        $providerHost = ($parts['scheme'] ?? 'https') . '://' . $parts['host'] . '/';
+        $providerHosts[] = ($parts['scheme'] ?? 'https') . '://' . $parts['host'] . '/';
     }
 }
-/* Tested even when the driver is mock. This used to be skipped in that
-   case, on the reasoning that nothing depended on it; but "can this host
-   reach a provider at all" is precisely the question you need answered
-   BEFORE switching a live site to a real key, and skipping it means
-   finding out on the day. InfinityFree's own forum says outbound cURL is
-   blocked on free accounts, and staff answers there contradict each
-   other, so the only trustworthy answer is one measured from the account.
-
-   On mock the result is reported but not counted as a failure, because
-   nothing is broken yet. */
-$driverIsMock = defined('AI_DRIVER') && AI_DRIVER === 'mock';
-if ($driverIsMock && !defined('AI_BASE_URL')) {
-    $providerHost = 'https://api.openai.com/';
+if ($providerHosts === []) {
+    $providerHosts = [
+        'https://api.openai.com/',
+        'https://generativelanguage.googleapis.com/',
+    ];
 }
+
 if (extension_loaded('curl')) {
-    $ch = curl_init($providerHost);
-    curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_TIMEOUT        => 12,
-        CURLOPT_NOBODY         => true,
-    ]);
-    curl_exec($ch);
-    $err  = curl_error($ch);
-    $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
-    // Any HTTP status proves the connection was made. 403/404 is fine here.
-    $host = parse_url($providerHost, PHP_URL_HOST) ?: $providerHost;
-    if ($code > 0) {
-        result('OK', "HTTPS out to $host", "reachable (HTTP $code)"
-            . ($driverIsMock ? ', so a real key would work here' : ''));
-    } else {
-        result($driverIsMock ? 'WARN' : 'FAIL', "HTTPS out to $host",
-            "BLOCKED: $err"
-            . ($driverIsMock
-                ? '. Nothing is broken yet, the driver is mock, but the '
-                . 'companion CANNOT answer from this host with a real key.'
-                : '. The companion cannot answer from this host.'));
+    foreach ($providerHosts as $providerHost) {
+        $ch = curl_init($providerHost);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT        => 12,
+            CURLOPT_NOBODY         => true,
+        ]);
+        curl_exec($ch);
+        $err  = curl_error($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        // Any HTTP status proves the connection was made. 404 and 421 are the
+        // normal answers to a bare HEAD at a host root, and both pass.
+        $host = parse_url($providerHost, PHP_URL_HOST) ?: $providerHost;
+        if ($code > 0) {
+            result('OK', "HTTPS out to $host", "reachable (HTTP $code)"
+                . ($driverIsMock ? ', so a real key would work here' : ''));
+        } else {
+            result($driverIsMock ? 'WARN' : 'FAIL', "HTTPS out to $host",
+                "BLOCKED: $err"
+                . ($driverIsMock
+                    ? '. Nothing is broken yet, but the companion CANNOT '
+                    . 'answer from this host with a real key.'
+                    : '. The companion cannot answer from this host.'));
+        }
     }
 } else {
     result('FAIL', 'HTTPS out to the provider host', 'curl extension missing');
