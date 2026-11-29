@@ -304,10 +304,10 @@ exploitable defect the hardening pass found.
 
 ## Test counts
 
-1560 PHP checks across eighteen suites, all passing, plus 173 browser checks:
+1570 PHP checks across eighteen suites, all passing, plus 173 browser checks:
 
 ```
-auth 102 | extract 44 | ai 96 | questions 73 | attempts 81 | chat 75
+auth 112 | extract 44 | ai 96 | questions 73 | attempts 81 | chat 75
 notifications 77 | support 84 | settings 63 | security 89 | avatar 91
 rubric 69 | legal 76 | manuscript 75 | subscription 48 | exams 46
 verification 101 | admin 270
@@ -1028,6 +1028,51 @@ or every entity comes out doubled, which was the first attempt.
 Six checks in `tests/chat_test.php`, including one that fails if anything in
 the stylesheet is ever fetched from another origin. That guard was itself
 tested against seven CSS strings before being trusted.
+
+## The browser tab icon
+
+Added 29 November 2026 from the logo Patrick supplied: the robot face inside an
+open book, over the EduFlex wordmark, 1254x1254 RGBA with a transparent
+background. The master is committed as `assets/img/eduflex-logo.png`.
+
+**The wordmark is cropped out of the icon.** At 16px "EduFlex" is a grey smear.
+The icon is the mark alone, taken with
+`crop=824:639:215:196` and padded back to a square, which was measured by
+dumping the logo's alpha channel to a 64x64 text map rather than guessed. The
+mark occupies y 196 to 835 and the wordmark starts at 843, so a naive centred
+square would have clipped the tops of the letters in.
+
+**`favicon_links()` in `includes/helpers.php` is the only copy of the markup.**
+It is needed by the seven public pages in the root AND by `build_pages.py`'s
+SHELL for the twenty under `app/`. `$base` is `''` or `'../'`, matching how
+those pages already write their stylesheet link. Every href goes through
+`asset()`: a favicon is cached harder than anything else a browser fetches, so
+rule 18 bites longest here.
+
+**`favicon.ico` was built by hand, because gd is not loaded on this machine
+and an ICO does not need it.** Since Vista an icon entry may hold a PNG byte
+for byte, so the file is a 6 byte header, a 16 byte entry per image, and the
+PNG files appended unchanged. It holds 16, 32 and 48. Verified three ways: the
+container re-parsed and every entry's offset, length and declared size checked
+against its payload; Chrome asked to decode it, which it did, choosing the 48;
+and the validator run against a PNG renamed `.ico` and a truncated copy, both
+correctly rejected.
+
+**The Apple touch icon is flattened onto white and the rest keep their alpha.**
+iOS composites a touch icon onto BLACK, so a transparent one becomes a black
+square on a home screen. `pad` at the same dimensions as the input is a no-op,
+which is how the first attempt silently stayed transparent; it needs a colour
+source and an `overlay`. `tests/auth_test.php` asserts colour type 2 for that
+file and colour type 6 for the three small ones.
+
+**`favicon.ico` is the one file in the web root that is not a `.php`.**
+DEPLOY.md step 5 said "every `.php` file in the project root", which would have
+left it behind, so it is now named explicitly. `tools/deploy_check.php` lists
+the four icon files too.
+
+Ten checks in `tests/auth_test.php`, beside the existing `asset()` ones. One
+walks the root and `app/` and fails if any page lacks the icon, so a page added
+without it is caught rather than noticed.
 
 ## Class names already taken by the companion
 

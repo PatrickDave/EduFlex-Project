@@ -47,6 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <title>Create your account — EduFlex</title>
 <link href="assets/vendor/bootstrap-5.3.3.min.css" rel="stylesheet">
 <link href="<?= asset('assets/css/eduflex.css') ?>" rel="stylesheet">
+<?= favicon_links() ?>
 </head>
 <body>
 

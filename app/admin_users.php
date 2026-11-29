@@ -63,6 +63,7 @@ if (isset($_SESSION['_login_welcome'])) {
 <title><?= e($title) ?> — EduFlex</title>
 <link href="../assets/vendor/bootstrap-5.3.3.min.css" rel="stylesheet">
 <link href="<?= asset('../assets/css/eduflex.css') ?>" rel="stylesheet">
+<?= favicon_links('../') ?>
 </head>
 <body<?= $loginWelcome ? ' class="ef-entering"' : '' ?>>
 

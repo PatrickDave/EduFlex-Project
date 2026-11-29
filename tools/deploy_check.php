@@ -283,6 +283,10 @@ $assets = [
     'assets/js/eduflex.js',
     'assets/vendor/bootstrap-5.3.3.min.css',
     'assets/vendor/jquery-3.7.1.min.js',
+    'favicon.ico',
+    'assets/img/icon-16.png',
+    'assets/img/icon-32.png',
+    'assets/img/apple-touch-icon.png',
     'assets/video/eduflex-explainer.mp4',
 ];
 $assetFail = 0;

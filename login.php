@@ -82,6 +82,7 @@ $justSignedOut = isset($_GET['signed_out']) && empty($errors);
 <title>Log in — EduFlex</title>
 <link href="assets/vendor/bootstrap-5.3.3.min.css" rel="stylesheet">
 <link href="<?= asset('assets/css/eduflex.css') ?>" rel="stylesheet">
+<?= favicon_links() ?>
 </head>
 <body>
 

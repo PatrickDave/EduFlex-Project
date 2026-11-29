@@ -153,14 +153,16 @@ nothing.
 5. **Upload the files over FTP** (FileZilla; the control panel shows the
    credentials). Everything goes inside `htdocs`.
 
-   **Upload these seven directories and every `.php` file in the project
-   root.** This is a positive list on purpose. A "skip these" list was tried
-   first and it failed twice in two days, because a directory that is on
-   neither list is easy to pass over and nothing says it is missing:
+   **Upload these seven directories, every `.php` file in the project root,
+   and `favicon.ico`.** This is a positive list on purpose. A "skip these"
+   list was tried first and it failed twice in two days, because a thing on
+   neither list is easy to pass over and nothing says it is missing.
+   `favicon.ico` is called out because it is the one file in the root that
+   is not a `.php`, so "every .php file in the root" would leave it behind:
 
    ```
    app/         every generated page, plus app/actions/
-   assets/      css, js, vendor, video
+   assets/      css, js, img, vendor, video
    auth/        ONE file, logout.php. Easiest of all to miss.
    config/      see below
    includes/    including includes/vendor/phpmailer/

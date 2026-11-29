@@ -581,6 +581,108 @@ check('build_pages.py generates versioned links too', (function () {
         && str_contains($build, "asset('../assets/js/eduflex.js')");
 })());
 
+section('The browser tab icon');
+
+/* The icon is wanted on EVERY page, not just the landing page, so these walk
+   the same two directories the version check above does rather than naming
+   pages one at a time. A page added without it fails here. */
+
+check('favicon_links() emits the ico and both PNG sizes', (function () {
+    $out = favicon_links();
+    return str_contains($out, 'favicon.ico')
+        && str_contains($out, 'assets/img/icon-32.png')
+        && str_contains($out, 'assets/img/icon-16.png')
+        && str_contains($out, 'rel="apple-touch-icon"');
+})());
+
+check('every href it emits carries a version', (function () {
+    preg_match_all('/href="([^"]+)"/', favicon_links(), $m);
+    if (count($m[1]) !== 4) { return false; }
+    foreach ($m[1] as $href) {
+        if (!preg_match('/\?v=[0-9]+$/', $href) || str_ends_with($href, '?v=0')) {
+            return false;   // ?v=0 means asset() could not find the file
+        }
+    }
+    return true;
+})());
+
+check('the "../" form keeps its hops, as app/*.php needs', (function () {
+    preg_match_all('/href="([^"]+)"/', favicon_links('../'), $m);
+    foreach ($m[1] as $href) {
+        if (!str_starts_with($href, '../')) { return false; }
+    }
+    return count($m[1]) === 4;
+})());
+
+check('every icon file it points at really exists', (function () {
+    foreach (['favicon.ico', 'assets/img/icon-16.png', 'assets/img/icon-32.png',
+              'assets/img/icon-48.png', 'assets/img/apple-touch-icon.png'] as $rel) {
+        if (!is_file(__DIR__ . '/../' . $rel)) { return false; }
+    }
+    return true;
+})());
+
+/* A browser asks for /favicon.ico on its own, whether or not a page links it,
+   so the name and location are fixed and not ours to choose. */
+check('favicon.ico sits at the web root under its exact name',
+    is_file(__DIR__ . '/../favicon.ico'));
+
+check('favicon.ico is a real icon container, not a renamed PNG', (function () {
+    $ico = (string) file_get_contents(__DIR__ . '/../favicon.ico');
+    if (strlen($ico) < 22) { return false; }
+    $hdr = unpack('vreserved/vtype/vcount', substr($ico, 0, 6));
+    if ($hdr['reserved'] !== 0 || $hdr['type'] !== 1 || $hdr['count'] < 1) {
+        return false;
+    }
+    // Every entry must point at bytes that are inside the file and are a PNG
+    // of the size the directory claims.
+    for ($i = 0; $i < $hdr['count']; $i++) {
+        $e = unpack('Cw/Ch/Ccolours/Creserved/vplanes/vbpp/Vbytes/Voffset',
+            substr($ico, 6 + 16 * $i, 16));
+        if ($e['offset'] + $e['bytes'] > strlen($ico)) { return false; }
+        $blob = substr($ico, $e['offset'], $e['bytes']);
+        if (substr($blob, 1, 3) !== 'PNG') { return false; }
+        $declared = $e['w'] === 0 ? 256 : $e['w'];
+        if (unpack('N', substr($blob, 16, 4))[1] !== $declared) { return false; }
+    }
+    return true;
+})());
+
+/* Apple composites a touch icon onto BLACK, so a transparent one becomes a
+   black square on a home screen. This file is deliberately flattened onto
+   white; colour type 6 would mean the alpha came back. */
+check('the apple touch icon has no alpha channel', (function () {
+    $png = (string) file_get_contents(__DIR__ . '/../assets/img/apple-touch-icon.png');
+    return substr($png, 1, 3) === 'PNG' && ord($png[25]) === 2;
+})());
+
+check('the small icons DO keep their alpha, for a dark tab strip', (function () {
+    foreach (['icon-16', 'icon-32', 'icon-48'] as $name) {
+        $png = (string) file_get_contents(__DIR__ . "/../assets/img/$name.png");
+        if (substr($png, 1, 3) !== 'PNG' || ord($png[25]) !== 6) { return false; }
+    }
+    return true;
+})());
+
+check('no page in the root or app/ is missing the icon', (function () {
+    $files = array_merge(
+        glob(__DIR__ . '/../*.php') ?: [],
+        glob(__DIR__ . '/../app/*.php') ?: []
+    );
+    foreach ($files as $file) {
+        if (!str_contains((string) file_get_contents($file), 'favicon_links(')) {
+            return false;
+        }
+    }
+    return $files !== [];
+})());
+
+/* The app pages come from the SHELL. Fixing the generated files without the
+   template means the next build undoes it, exactly as for the CSS above. */
+check('build_pages.py emits it too, with the "../" prefix',
+    str_contains((string) file_get_contents(__DIR__ . '/../build_pages.py'),
+        "favicon_links('../')"));
+
 /* ------------------------------------------------------------------ done */
 
 echo "\n=======================\n";

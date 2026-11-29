@@ -78,6 +78,48 @@ function csrf_field(): string
 }
 
 /**
+ * The browser tab icon, as <link> tags.
+ *
+ * ONE function rather than six pasted lines, because the tags are needed by
+ * the seven public pages in the root AND by the SHELL that generates the
+ * seventeen pages under app/. Pasting them into both is two places to update
+ * and one to forget, which this file already records happening with the
+ * mastery thresholds.
+ *
+ * $base is '' for a page in the web root and '../' for one in app/, matching
+ * how those pages already write their stylesheet links.
+ *
+ * Everything goes through asset(), so each URL carries ?v=<filemtime>. A
+ * favicon is cached harder than almost anything else a browser fetches: a
+ * replaced logo can otherwise sit unseen for weeks, which is rule 18 in the
+ * one place where it bites longest.
+ *
+ * favicon.ico is listed first and with sizes="any" so it is the fallback for
+ * old browsers, while a modern one prefers the PNGs. The file also has to
+ * exist at the web root under its exact name, because a browser asks for
+ * /favicon.ico on its own whether or not any page links it.
+ */
+function favicon_links(string $base = ''): string
+{
+    $icons = [
+        ['rel' => 'icon', 'href' => $base . 'favicon.ico',
+         'attrs' => ' sizes="any"'],
+        ['rel' => 'icon', 'href' => $base . 'assets/img/icon-32.png',
+         'attrs' => ' type="image/png" sizes="32x32"'],
+        ['rel' => 'icon', 'href' => $base . 'assets/img/icon-16.png',
+         'attrs' => ' type="image/png" sizes="16x16"'],
+        ['rel' => 'apple-touch-icon', 'href' => $base . 'assets/img/apple-touch-icon.png',
+         'attrs' => ' sizes="180x180"'],
+    ];
+
+    $out = '';
+    foreach ($icons as $icon) {
+        $out .= sprintf('<link rel="%s" href="%s"%s>' . "\n",
+            $icon['rel'], asset($icon['href']), $icon['attrs']);
+    }
+    return rtrim($out);
+}
+/**
  * A size written in php.ini shorthand, in bytes. "8M" is 8388608.
  *
  * 0 and -1 both mean "no limit" to PHP, and both come back as 0 here so a

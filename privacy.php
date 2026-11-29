@@ -32,6 +32,7 @@ $ai = legal_ai_disclosure();
 <title>Privacy Policy — EduFlex</title>
 <link href="assets/vendor/bootstrap-5.3.3.min.css" rel="stylesheet">
 <link href="<?= asset('assets/css/eduflex.css') ?>" rel="stylesheet">
+<?= favicon_links() ?>
 </head>
 <body class="ef-public">
 
