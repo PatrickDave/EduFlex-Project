@@ -1074,6 +1074,30 @@ Ten checks in `tests/auth_test.php`, beside the existing `asset()` ones. One
 walks the root and `app/` and fails if any page lacks the icon, so a page added
 without it is caught rather than noticed.
 
+**The host rewrites images, and that is fine but worth knowing.** Checked on
+29 November 2026 by downloading what InfinityFree actually serves and comparing
+it with what was uploaded:
+
+- `favicon.ico` comes back byte identical, same md5. Binary FTP is not the
+  problem anyone suspects it to be here.
+- `icon-32.png` is re-encoded smaller. 404 of its 4096 channel values differ,
+  every one of them by exactly 1, so it is lossless-looking rounding.
+- `apple-touch-icon.png` is re-encoded LARGER and **comes back RGBA when it was
+  uploaded RGB**. The alpha channel is added back by the host. Every one of its
+  32400 pixels has alpha 255, so it is still fully opaque and iOS will not draw
+  a black square. If that ever changes, this is where to look.
+
+**The icon appears even on pages that do not link it**, because a browser asks
+for `/favicon.ico` at the site root on its own. So uploading `favicon.ico`
+alone makes the tab icon work everywhere, and the `<link>` tags only add the
+sharper 16 and 32, the 192, and the Apple touch icon. Worth knowing before
+concluding from a correct tab icon that the pages are up to date.
+
+`icon-512.png` was generated and then removed: nothing referenced it, and an
+unused 175 KB file is a question for the next reader. The master is committed,
+so it regenerates in one ffmpeg command if a manifest ever wants it.
+`icon-192.png` IS linked, for Android home screens and high-DPI bookmarks.
+
 ## Class names already taken by the companion
 
 `.ef-thread`, `.ef-msg`, `.ef-msg-ai`, `.ef-msg-user`, `.ef-msg-avatar` and

@@ -108,6 +108,8 @@ function favicon_links(string $base = ''): string
          'attrs' => ' type="image/png" sizes="32x32"'],
         ['rel' => 'icon', 'href' => $base . 'assets/img/icon-16.png',
          'attrs' => ' type="image/png" sizes="16x16"'],
+        ['rel' => 'icon', 'href' => $base . 'assets/img/icon-192.png',
+         'attrs' => ' type="image/png" sizes="192x192"'],
         ['rel' => 'apple-touch-icon', 'href' => $base . 'assets/img/apple-touch-icon.png',
          'attrs' => ' sizes="180x180"'],
     ];

@@ -597,7 +597,7 @@ check('favicon_links() emits the ico and both PNG sizes', (function () {
 
 check('every href it emits carries a version', (function () {
     preg_match_all('/href="([^"]+)"/', favicon_links(), $m);
-    if (count($m[1]) !== 4) { return false; }
+    if (count($m[1]) !== 5) { return false; }
     foreach ($m[1] as $href) {
         if (!preg_match('/\?v=[0-9]+$/', $href) || str_ends_with($href, '?v=0')) {
             return false;   // ?v=0 means asset() could not find the file
@@ -611,12 +611,13 @@ check('the "../" form keeps its hops, as app/*.php needs', (function () {
     foreach ($m[1] as $href) {
         if (!str_starts_with($href, '../')) { return false; }
     }
-    return count($m[1]) === 4;
+    return count($m[1]) === 5;
 })());
 
 check('every icon file it points at really exists', (function () {
     foreach (['favicon.ico', 'assets/img/icon-16.png', 'assets/img/icon-32.png',
-              'assets/img/icon-48.png', 'assets/img/apple-touch-icon.png'] as $rel) {
+              'assets/img/icon-48.png', 'assets/img/icon-192.png',
+              'assets/img/apple-touch-icon.png'] as $rel) {
         if (!is_file(__DIR__ . '/../' . $rel)) { return false; }
     }
     return true;
