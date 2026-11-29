@@ -70,8 +70,8 @@ foreach (['pdo_mysql' => 'FAIL', 'curl' => 'FAIL', 'mbstring' => 'FAIL',
     result($has ? 'OK' : $severity, "extension: $ext", $note);
 }
 
-/* The screens promise 20 MB because includes/resources.php says
- * UPLOAD_MAX_BYTES is 20 MB, but php.ini has the last word and a shared host
+/* The screens promise whatever includes/resources.php sets as
+ * UPLOAD_MAX_BYTES, but php.ini has the last word and a shared host
  * sets it far lower. When post_max_size is the smaller, PHP discards the
  * whole request body, so the upload fails as "Session expired. Reload the
  * page." and sends somebody to look at their session. Worth saying here, in
@@ -96,7 +96,17 @@ $iniBytes = static function (string $value): int {
 
 $uploadMax = (string) ini_get('upload_max_filesize');
 $postMax   = (string) ini_get('post_max_size');
-$promised  = 20 * 1024 * 1024;   // UPLOAD_MAX_BYTES, without loading includes/
+/* UPLOAD_MAX_BYTES, read out of the source rather than copied. This script
+ * must keep working when includes/ is the very thing that failed to upload,
+ * so it cannot require resources.php; but a second hand-typed copy of the
+ * figure would go stale the first time the constant changed, which is exactly
+ * what happened to the "20 MB" that used to be written in eight places. */
+$promised = 20 * 1024 * 1024;
+if (preg_match('/const\s+UPLOAD_MAX_BYTES\s*=\s*(\d+)\s*\*\s*1024\s*\*\s*1024/',
+        (string) @file_get_contents("$root/includes/resources.php"), $m)) {
+    $promised = ((int) $m[1]) * 1024 * 1024;
+}
+$promisedMb = (int) ($promised / 1024 / 1024);
 $allowed   = array_filter([$iniBytes($uploadMax), $iniBytes($postMax)],
     static fn(int $b): bool => $b > 0);
 $effective = $allowed === [] ? $promised : min($allowed);
@@ -106,8 +116,8 @@ result($effective >= $promised ? 'OK' : 'WARN',
     "$uploadMax / $postMax"
     . ($effective >= $promised
         ? ''
-        : sprintf(', so uploads stop at %d MB although the screens say 20 MB',
-            (int) floor($effective / 1024 / 1024))));
+        : sprintf(', so uploads stop at %d MB although EduFlex is set to %d MB',
+            (int) floor($effective / 1024 / 1024), $promisedMb)));
 
 if ($iniBytes($postMax) > 0 && $iniBytes($postMax) < $iniBytes($uploadMax)) {
     result('WARN', 'post_max_size is below upload_max_filesize',

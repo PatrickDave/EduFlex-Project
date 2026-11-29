@@ -132,7 +132,7 @@ $processId  = flash_get('materials_process');
                 <div style="flex:1 1 260px;min-width:0;">
                   <h5 style="margin-bottom:4px;">Add a document</h5>
                   <p style="margin:0 0 14px;max-width:none;">
-                    PDF, DOCX or TXT, up to 20 MB. The text must be selectable.
+                    PDF, DOCX or TXT, up to <?= e(upload_limit_label()) ?>. The text must be selectable.
                     Scanned pages are images, and EduFlex cannot read them.
                   </p>
 

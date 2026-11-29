@@ -436,7 +436,7 @@ $flashError = flash_get('error');
           <div class="ef-rail-body" data-panel="materials">
 
             <div class="ef-drop" data-drop>
-              <p>Drop a PDF, DOCX or TXT here.<br>Up to 20 MB, text must be selectable.</p>
+              <p>Drop a PDF, DOCX or TXT here.<br>Up to <?= e(upload_limit_label()) ?>, text must be selectable.</p>
               <label class="ef-btn ef-btn-primary ef-btn-sm" style="cursor:pointer;">
                 Choose a file
                 <input type="file" data-rail-upload accept=".pdf,.docx,.txt,.md" hidden>
@@ -1390,7 +1390,7 @@ $processId  = flash_get('materials_process');
                 <div style="flex:1 1 260px;min-width:0;">
                   <h5 style="margin-bottom:4px;">Add a document</h5>
                   <p style="margin:0 0 14px;max-width:none;">
-                    PDF, DOCX or TXT, up to 20 MB. The text must be selectable.
+                    PDF, DOCX or TXT, up to <?= e(upload_limit_label()) ?>. The text must be selectable.
                     Scanned pages are images, and EduFlex cannot read them.
                   </p>
 

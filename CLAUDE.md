@@ -304,11 +304,11 @@ exploitable defect the hardening pass found.
 
 ## Test counts
 
-1570 PHP checks across eighteen suites, all passing, plus 173 browser checks:
+1578 PHP checks across eighteen suites, all passing, plus 173 browser checks:
 
 ```
 auth 112 | extract 44 | ai 96 | questions 73 | attempts 81 | chat 75
-notifications 77 | support 84 | settings 63 | security 89 | avatar 91
+notifications 77 | support 84 | settings 63 | security 97 | avatar 91
 rubric 69 | legal 76 | manuscript 75 | subscription 48 | exams 46
 verification 101 | admin 270
 runner_browser 54 | chat_browser 29 | video_browser 31 | password_browser 23
@@ -988,6 +988,68 @@ never arrived than a session that died in between.
 
 `app/actions/*.php` are hand-written. Only the seventeen `app/*.php` pages are
 generated, so rule 1 does not apply to the endpoints.
+
+## The upload ceiling, raised to 50 MB
+
+29 November 2026, at Patrick's request: materials bigger than 20 MB need
+testing. Two halves, and only one of them is code.
+
+**The figure was written down in eight places.** `UPLOAD_MAX_BYTES`, two
+refusal messages in `includes/resources.php`, two lines of drop-zone copy in
+`build_pages.py` (and so in the two generated pages), `SETUP.md`, and
+`tools/deploy_check.php`. Raising the constant alone would have left most of
+those sentences lying to a learner.
+
+It is now derived from one place. `upload_limit_label()` in
+`includes/resources.php` returns `format_bytes(upload_limit_bytes())`, the
+SMALLEST of `post_max_size`, `upload_max_filesize` and `UPLOAD_MAX_BYTES`, so
+the screens state what the machine will really accept rather than what the
+constant hopes for. On a laptop with php.ini at 40M the drop zone says 40 MB;
+on InfinityFree it will say whatever that host allows.
+
+`deploy_check.php` cannot require `resources.php`, because it has to keep
+working when `includes/` is the thing that failed to upload. It reads the
+constant out of the source text with a regex instead, so there is still only
+one copy.
+
+**php.ini on Patrick's machine was changed too**, because the constant is a
+ceiling and php.ini is the floor:
+
+```
+upload_max_filesize   40M -> 50M
+post_max_size         40M -> 56M
+max_execution_time    120 -> 300
+```
+
+`post_max_size` is deliberately LARGER than `upload_max_filesize`: the POST
+carries the file plus the form fields and the multipart boundaries, and when
+post is the smaller PHP discards the whole body and the upload reports itself
+as an expired session. That is the 28 November bug, and equal values sit one
+byte away from it. A backup is at `C:\xampp\php\php.ini.backup-<timestamp>`.
+
+**Apache caches php.ini at startup.** Verified with a throwaway probe served
+over localhost: after editing the file Apache still reported `40M|40M|120`.
+The XAMPP Control Panel must restart Apache before any of it takes effect,
+and the drop zone keeps saying 40 MB until it does, correctly.
+
+**InfinityFree cannot be raised.** Its limits are fixed on a free plan, so the
+public site stays wherever it is and the 50 MB is for the laptop. That is the
+right place for it: large-document testing happens locally, and the laptop is
+still the demo machine.
+
+Worth watching: `extract.php` reads a whole document into one string with
+`file_get_contents()`, and a PDF's decompressed streams are several times its
+file size. `memory_limit` is 512M, which should hold a 50 MB document, but
+that is reasoning and not a measurement. If a large upload dies silently,
+memory is the first thing to check.
+
+Eight checks in `tests/security_test.php`. Two of them were WRONG when first
+written and passed only after being corrected: one searched every line for a
+megabyte figure and tripped on the avatar card's innocent "up to 3 MB", and
+one ran a regex over the raw source that matched from one apostrophe to the
+next ACROSS the lines between them and caught `// 50 MB` in a comment. The
+second is tokenised now, so only real string literals are examined. Both were
+then run against deliberate regressions to prove they still bite.
 
 ## The companion's avatar
 

@@ -26,7 +26,7 @@ function storage_dir(): string
     return __DIR__ . '/../storage/uploads';
 }
 
-const UPLOAD_MAX_BYTES = 20 * 1024 * 1024; // 20 MB
+const UPLOAD_MAX_BYTES = 50 * 1024 * 1024; // 50 MB
 
 /** extension => human label used in the interface */
 const UPLOAD_ALLOWED = [
@@ -68,7 +68,8 @@ function resource_upload(int $userId, array $file, string $title = ''): array
     if ($code !== UPLOAD_ERR_OK) {
         return $fail(match ($code) {
             UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE =>
-                'That file is larger than the server allows. Maximum is 20 MB.',
+                'That file is larger than this server accepts. The limit here is '
+                    . upload_limit_label() . '.',
             UPLOAD_ERR_PARTIAL   => 'The upload was interrupted. Try again.',
             UPLOAD_ERR_NO_FILE   => 'No file was selected.',
             UPLOAD_ERR_NO_TMP_DIR, UPLOAD_ERR_CANT_WRITE =>
@@ -88,7 +89,7 @@ function resource_upload(int $userId, array $file, string $title = ''): array
         return $fail('The file is empty.');
     }
     if ($size > UPLOAD_MAX_BYTES) {
-        return $fail('That file is larger than 20 MB.');
+        return $fail('That file is larger than ' . upload_limit_label() . '.');
     }
 
     $originalName = (string) ($file['name'] ?? 'upload');
@@ -359,7 +360,7 @@ function resource_totals(int $userId): array
 /**
  * The real ceiling on one upload here, in bytes.
  *
- * EduFlex says 20 MB, but php.ini has the last word and a shared host sets it
+ * EduFlex says 50 MB, but php.ini has the last word and a shared host sets it
  * far lower. The smallest of the three wins, which is what the learner is
  * actually subject to.
  */
@@ -375,10 +376,26 @@ function upload_limit_bytes(): int
 }
 
 /**
+ * The effective upload ceiling as a short string, for the screens.
+ *
+ * The drop zone used to read "Up to 20 MB" because somebody typed 20 MB into
+ * the markup, in two places, while UPLOAD_MAX_BYTES said the same thing in a
+ * third and php.ini quietly overruled all of them. Raising the constant to
+ * 50 MB would have left three sentences lying to a learner.
+ *
+ * This reports what the machine will REALLY accept, so the promise on screen
+ * and the refusal from resource_upload() can never disagree, on a laptop or
+ * on a shared host.
+ */
+function upload_limit_label(): string
+{
+    return format_bytes(upload_limit_bytes());
+}
+/**
  * What to say when PHP discarded the upload before any code could see it.
  *
  * One sentence in one place, because both upload endpoints need it and the
- * figure has to come from the server rather than from the 20 MB in the copy.
+ * figure has to come from the server rather than from a number in the copy.
  */
 function upload_too_large_message(): string
 {

@@ -98,7 +98,11 @@ your panel:
   and it is refused, because the leading bytes are checked, not the name.
 - A scanned PDF. Those pages are images, so there is no text to read. You get
   a clear message rather than an empty document.
-- Anything over 20 MB.
+- Anything over the upload ceiling, which the drop zone states. EduFlex is
+  set to 50 MB, but php.ini has the last word: `upload_max_filesize` and
+  `post_max_size` must BOTH be at least that, and `post_max_size` should be
+  the larger of the two because the POST carries the form fields as well.
+  `php tools/deploy_check.php` reports the figure that actually applies.
 
 ### If PDF text comes out garbled
 

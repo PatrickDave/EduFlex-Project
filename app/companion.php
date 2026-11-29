@@ -243,7 +243,7 @@ $flashError = flash_get('error');
           <div class="ef-rail-body" data-panel="materials">
 
             <div class="ef-drop" data-drop>
-              <p>Drop a PDF, DOCX or TXT here.<br>Up to 20 MB, text must be selectable.</p>
+              <p>Drop a PDF, DOCX or TXT here.<br>Up to <?= e(upload_limit_label()) ?>, text must be selectable.</p>
               <label class="ef-btn ef-btn-primary ef-btn-sm" style="cursor:pointer;">
                 Choose a file
                 <input type="file" data-rail-upload accept=".pdf,.docx,.txt,.md" hidden>

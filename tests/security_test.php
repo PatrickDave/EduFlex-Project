@@ -24,6 +24,7 @@ declare(strict_types=1);
 $GLOBALS['eduflex_test_mail_config'] = ['enabled' => false];
 
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/resources.php';
 
 $passed = 0;
 $failed = 0;
@@ -486,6 +487,96 @@ foreach (['upload_ajax.php', 'upload.php'] as $endpoint) {
     check("$endpoint checks for a discarded body before the CSRF token",
         $guard !== false && $csrf !== false && $guard < $csrf);
 }
+
+/* -------------------------------------------------------------------------
+   What the screens promise about upload size
+
+   Raised to 50 MB on 29 November 2026 at Patrick's request. The figure used
+   to be typed into eight places, so raising it would have left most of them
+   lying. It is now derived everywhere from one constant and from php.ini.
+   ------------------------------------------------------------------------- */
+
+check('UPLOAD_MAX_BYTES is 50 MB', UPLOAD_MAX_BYTES === 50 * 1024 * 1024);
+
+/* php.ini has the last word. The label must report the SMALLEST of the three,
+   because that is what a learner will actually hit. */
+check('the label reports the effective ceiling, not the constant',
+    upload_limit_label() === format_bytes(upload_limit_bytes()));
+
+check('the effective ceiling never exceeds what php.ini allows', (function () {
+    foreach (['post_max_size', 'upload_max_filesize'] as $directive) {
+        $limit = ini_bytes((string) ini_get($directive));
+        if ($limit > 0 && upload_limit_bytes() > $limit) { return false; }
+    }
+    return true;
+})());
+
+check('and never exceeds EduFlex\'s own constant',
+    upload_limit_bytes() <= UPLOAD_MAX_BYTES);
+
+/* The whole point of the change. A megabyte figure typed into the markup is a
+   sentence that goes stale silently the next time the constant moves. */
+check('neither upload screen hard-codes a megabyte figure', (function () {
+    foreach (['app/materials.php', 'app/companion.php'] as $page) {
+        $src = (string) file_get_contents(__DIR__ . '/../' . $page);
+        if (!str_contains($src, 'upload_limit_label()')) { return false; }
+        if (preg_match('/up to\s+\d+\s*MB/i', $src)) { return false; }
+    }
+    return true;
+})());
+
+/* Those pages are generated, so fixing them without the template means the
+   next build undoes it. */
+check('build_pages.py uses the function too, in both places', (function () {
+    $build = (string) file_get_contents(__DIR__ . '/../build_pages.py');
+    if (substr_count($build, 'upload_limit_label()') < 2) { return false; }
+    // Only the DOCUMENT copy. The avatar card says "up to 3 MB" and that is a
+    // different limit with its own constant, so a blanket search for a
+    // megabyte figure fails on an innocent line.
+    foreach (explode("\n", $build) as $line) {
+        if ((str_contains($line, 'PDF, DOCX or TXT') || str_contains($line, 'Drop a PDF'))
+            && preg_match('/\d+\s*MB/i', $line)) {
+            return false;
+        }
+    }
+    return true;
+})());
+
+check('the refusal messages quote the real limit, not a typed number',
+    (function () {
+        $path = __DIR__ . '/../includes/resources.php';
+        foreach (['That file is larger than', 'The limit here is'] as $phrase) {
+            if (!str_contains((string) file_get_contents($path), $phrase)) {
+                return false;
+            }
+        }
+        /* Tokenised, so only real string literals are examined. A regex over
+           the raw source matched from one apostrophe to the next ACROSS the
+           lines between them and caught "// 50 MB" in a comment, reporting a
+           fault in a file that had none. Comments may name the figure; a
+           string a learner can be shown may not. */
+        foreach (token_get_all((string) file_get_contents($path)) as $token) {
+            if (is_array($token)
+                && $token[0] === T_CONSTANT_ENCAPSED_STRING
+                && preg_match('/\d+\s*MB/i', $token[1])) {
+                return false;
+            }
+        }
+        return true;
+    })());
+
+/* deploy_check.php cannot require resources.php, because it has to keep
+   working when includes/ is the thing that failed to upload. It reads the
+   constant out of the source text instead, so there is still only one copy. */
+check('deploy_check reads UPLOAD_MAX_BYTES rather than repeating it',
+    (function () {
+        $src = (string) file_get_contents(__DIR__ . '/../tools/deploy_check.php');
+        if (!str_contains($src, 'UPLOAD_MAX_BYTES\s*=')
+            && !str_contains($src, "const\s+UPLOAD_MAX_BYTES")) {
+            return false;
+        }
+        return str_contains($src, '$promisedMb');
+    })());
 
 $_SESSION = [];
 

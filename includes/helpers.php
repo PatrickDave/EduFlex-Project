@@ -152,8 +152,10 @@ function ini_bytes(string $value): int
  * Reload the page." and sends somebody to look at their session.
  *
  * Reported on 28 November 2026 against the public site, where the limits are
- * a fraction of XAMPP's. The upload panel promises 20 MB because
- * UPLOAD_MAX_BYTES says 20 MB; the host had the last word and said nothing.
+ * a fraction of XAMPP's. The upload panel used to promise 20 MB because the
+ * figure was typed into the markup; the host had the last word and said
+ * nothing. The panel now reads upload_limit_label(), so it states what the
+ * machine will really accept.
  *
  * Note this is only safe to call because nothing in EduFlex posts a raw body.
  * Every POST is form-encoded or multipart, so an empty $_POST with a non-zero
