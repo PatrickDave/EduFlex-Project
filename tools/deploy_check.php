@@ -94,6 +94,12 @@ $iniBytes = static function (string $value): int {
     }
 };
 
+$execCap = (int) ini_get('max_execution_time');
+result($execCap === 0 || $execCap >= 60 ? 'OK' : 'WARN', 'max_execution_time',
+    ($execCap === 0 ? 'unlimited' : $execCap . ' seconds')
+    . ($execCap > 0 && $execCap < 60
+        ? '. A provider call can take longer than this and be cut off.' : ''));
+
 $uploadMax = (string) ini_get('upload_max_filesize');
 $postMax   = (string) ini_get('post_max_size');
 /* UPLOAD_MAX_BYTES, read out of the source rather than copied. This script
@@ -450,9 +456,21 @@ if (defined('AI_DRIVER') && AI_DRIVER === 'openai-compatible' && defined('AI_BAS
         $providerHost = ($parts['scheme'] ?? 'https') . '://' . $parts['host'] . '/';
     }
 }
-if (defined('AI_DRIVER') && AI_DRIVER === 'mock') {
-    result('OK', 'HTTPS out to the provider host', 'not needed, driver is mock');
-} elseif (extension_loaded('curl')) {
+/* Tested even when the driver is mock. This used to be skipped in that
+   case, on the reasoning that nothing depended on it; but "can this host
+   reach a provider at all" is precisely the question you need answered
+   BEFORE switching a live site to a real key, and skipping it means
+   finding out on the day. InfinityFree's own forum says outbound cURL is
+   blocked on free accounts, and staff answers there contradict each
+   other, so the only trustworthy answer is one measured from the account.
+
+   On mock the result is reported but not counted as a failure, because
+   nothing is broken yet. */
+$driverIsMock = defined('AI_DRIVER') && AI_DRIVER === 'mock';
+if ($driverIsMock && !defined('AI_BASE_URL')) {
+    $providerHost = 'https://api.openai.com/';
+}
+if (extension_loaded('curl')) {
     $ch = curl_init($providerHost);
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => true,
@@ -465,8 +483,17 @@ if (defined('AI_DRIVER') && AI_DRIVER === 'mock') {
     curl_close($ch);
     // Any HTTP status proves the connection was made. 403/404 is fine here.
     $host = parse_url($providerHost, PHP_URL_HOST) ?: $providerHost;
-    result($code > 0 ? 'OK' : 'FAIL', "HTTPS out to $host",
-        $code > 0 ? "reachable (HTTP $code)" : "BLOCKED: $err");
+    if ($code > 0) {
+        result('OK', "HTTPS out to $host", "reachable (HTTP $code)"
+            . ($driverIsMock ? ', so a real key would work here' : ''));
+    } else {
+        result($driverIsMock ? 'WARN' : 'FAIL', "HTTPS out to $host",
+            "BLOCKED: $err"
+            . ($driverIsMock
+                ? '. Nothing is broken yet, the driver is mock, but the '
+                . 'companion CANNOT answer from this host with a real key.'
+                : '. The companion cannot answer from this host.'));
+    }
 } else {
     result('FAIL', 'HTTPS out to the provider host', 'curl extension missing');
 }

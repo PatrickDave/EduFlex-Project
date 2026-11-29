@@ -989,6 +989,48 @@ never arrived than a session that died in between.
 `app/actions/*.php` are hand-written. Only the seventeen `app/*.php` pages are
 generated, so rule 1 does not apply to the endpoints.
 
+## A real OpenAI key, and whether the live host can even use it
+
+29 November 2026. Patrick bought an OpenAI key, $6 of credit, and asked for the
+companion to answer live from the public site during the defense. He was told
+the risk of a funded key on a public URL and chose to proceed, which is his
+call: it is a 30 minute presentation and the adviser asked for a live demo.
+
+**`AI_DRIVER` must be `'openai-compatible'`, not `'openai'`.** `ai_provider()`
+is a `match` with `default => new MockProvider()`, so any unrecognised value
+falls through to the mock SILENTLY. Questions would still generate, nothing
+would error, and the rubric run would report a rejection rate measuring
+nothing. `tools/ai_ping.php` is what catches it: it says "This is the mock
+driver" rather than printing a green tick.
+
+**The open question is whether InfinityFree permits the outbound call at all.**
+Their forum carries staff answers in both directions: one says cURL is
+"enabled and fully supported", another says it is "supported, but we've blocked
+access to it to prevent abuse", and a third says the whole thing "cannot be
+accomplished on free hosting". The newer answers lean towards blocked, and the
+restriction is described as applying to every iFastNet-powered host. Premium
+accounts are said not to have it.
+
+**So it is measured, not argued.** `tools/deploy_check.php` already probed the
+configured provider host, but it SKIPPED that probe whenever the driver was
+mock, which is exactly the state a live site sits in before you switch it over.
+That meant the one question you need answered beforehand was the one it
+refused to answer. It now always probes, and on mock it reports the result as a
+WARN rather than a FAIL, because nothing is broken yet. Only the host is
+contacted, never a completion, so the probe costs no quota and needs no key.
+
+`max_execution_time` is reported too, and warned about under 60 seconds: a
+provider call is the longest request the system makes, and a shared host that
+cuts requests at 30 seconds would kill a slow completion halfway.
+
+Measured locally: `api.openai.com` answers HTTP 421 to a bare HEAD, which is a
+connection made and therefore a pass. 421 is "Misdirected Request" and is the
+correct answer to a request with no path; any status at all proves reachability.
+
+**If the probe says BLOCKED on InfinityFree, no amount of configuration fixes
+it.** The fallback is the laptop, which is why `AI-OPTIONS.md` and the demo
+rehearsal keep it as the machine of record.
+
 ## The upload ceiling, raised to 50 MB
 
 29 November 2026, at Patrick's request: materials bigger than 20 MB need
