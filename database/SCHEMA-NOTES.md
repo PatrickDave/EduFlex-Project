@@ -293,3 +293,113 @@ Rules held in `includes/support.php` and `includes/admin.php`, all asserted in
 
 Chapter III has no such table. Like `user.is_admin` (section 9), it extends
 Module 7 beyond the data dictionary and needs writing into the manuscript.
+
+## 12. `exam_track` and `exam_subject_area` — ADDED
+
+The oral defense panel (Mr. Gian Carlo Cataraja, Engr. Dennis Durano and
+Ferolino) asked for EduFlex to guide people preparing for licensing and
+qualifying examinations: Civil Service, Insurance Commission, professional
+certifications, college entrance and PRC board reviews.
+
+A **track** is one such examination. Its **subject areas** are what the Exam
+Readiness score is weighted by, and what a mock examination draws items in
+proportion to.
+
+**`to_verify` is on every seeded row, and it is not decoration.** EduFlex does
+not hold the official table of specifications for any of these examinations.
+The subject area NAMES seeded are the published components; the WEIGHTS are
+split evenly because the real ones are not known. A weight invented by a
+developer and displayed as fact is exactly what a panelist who sits on that
+board will catch.
+
+The flag stays set, and the interface says the figures are unconfirmed, until
+the team checks each one against the governing body's own published table
+(PRC, CSC, Insurance Commission, UP, the certifying body). Do not clear it by
+guessing.
+
+`created_by_user_id` is what keeps rule 4 (every learner query scoped by
+`user_id`) true here. NULL means a seeded track, shared and read only. A value
+means one learner's Custom track, and no other learner can see or edit it.
+
+`slug` exists so a seed can be re-run without duplicating a row. It is NULL for
+Custom tracks, and MySQL permits many NULLs inside a UNIQUE index, which is
+what makes one column serve both cases.
+
+## 13. `user_exam_track` — ADDED
+
+Which examinations a learner is preparing for, and when they sit them.
+`target_exam_date` drives the dashboard countdown. `is_active` marks the one
+track that readiness and recommendations are computed against, because a
+learner may register for more than one.
+
+## 14. `topic_subject_area` — ADDED
+
+The mapping from a detected topic to a subject area of the learner's track.
+Written automatically after topic detection and correctable by hand, which is
+why `mapped_by` records which it was.
+
+**`topic_progress_id` is the PRIMARY KEY, not half of a composite.** One topic
+belongs to one subject area, so correcting a mapping is a replace rather than a
+delete and an insert. Learner scoping is inherited through `topic_progress`,
+which is already keyed on `user_id`.
+
+## 15. `plan` and `plan_limit` — ADDED
+
+The panel also asked for a business model. `plan` is the catalogue; `plan_limit`
+holds what each plan allows.
+
+**The limits are rows, not PHP constants.** The revision brief asked that the
+team be able to change them without a code change, and a key/value table also
+means a new limit later needs no migration at all.
+
+`limit_value` carries both an allowance and a feature flag on purpose:
+
+- `-1` unlimited
+- `0` not allowed on this plan
+- any other number is the allowance
+
+A separate feature table would be a second place to look for the same answer.
+
+## 16. `usage_counter` — ADDED
+
+What a learner has spent against a limit. `period_start` is the day for a
+per-day allowance and a fixed sentinel date for a lifetime one, so both shapes
+share one table and one primary key.
+
+## 17. `subscription.plan_id` — ADDED, and the contradiction above is resolved
+
+The `subscription` table predates the plan catalogue. It is **reconciled, not
+replaced**: `plan_type` stays as the code string that `includes/subscription.php`,
+the Settings card and 48 existing checks already read, and `plan_id` points at
+the catalogue row that carries the limits. Nothing was dropped.
+
+**One difference between the two upgrade paths, deliberately.**
+`02_migrations.sql` adds the column but NOT the foreign key, because
+`IF NOT EXISTS` on a constraint is not portable between MariaDB and MySQL and a
+hand import must not stop halfway. `tools/migrate.php` checks
+`information_schema` and adds the constraint, so a database upgraded with the
+script ends up identical to a fresh install. A database upgraded by importing
+the SQL file by hand will have the column without the constraint, which is
+harmless because `plan_id` is written by code, never by cascade.
+
+**This also answers the open question recorded further up this file.** The note
+"Subscription contradicts the non-commercial decision" asked which of the two
+was right. The panel decided: EduFlex has a business model, so the
+`SUBSCRIPTION` table in the ERD was right all along and Chapter I is what needs
+revising.
+
+## 18. `payment` — ADDED
+
+A **simulated** checkout. No payment gateway is integrated and none is
+pretended. A learner records a reference number; a team member approves or
+rejects it in the help desk; approval is what moves the subscription.
+
+The point where GCash or PayMongo would connect is marked in
+`includes/payments.php`. Do not let the manuscript imply that money can
+actually change hands.
+
+## 19. `institution` and `institution_member` — ADDED
+
+The Institutional plan: a group of learners under one administrator, which is
+the review centre and school segment the panel named. `seats` is the cap the
+administrator has paid for; membership is the join table.

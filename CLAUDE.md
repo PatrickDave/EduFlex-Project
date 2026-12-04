@@ -17,6 +17,45 @@ The system takes a document a student uploads, reads it, works out what topics i
 covers, writes practice questions from it, scores the answers, and tracks mastery
 per topic. A chat companion answers questions from that same material.
 
+## The panel revision (oral defense, December 2026)
+
+EduFlex was defended. The panel, Mr. Gian Carlo Cataraja, Engr. Dennis Durano
+and Ferolino, returned it with two revisions. There is no deadline: the team
+submits when the revision is done.
+
+**1. Extend EduFlex to licensing and qualifying examinations.** Civil Service
+(CSC), Insurance Commission licensing, professional certifications, college
+entrance including UPCAT, and PRC board review. This widens the target user
+from "a student with lecture notes" to "someone preparing for a specific
+examination", and it is why `exam_track` and subject-area weighting now exist.
+
+**2. Add a business model.** This REVERSES the free, non-commercial prototype
+decision. SCHEMA-NOTES.md had carried the contradiction as an open question
+since September: the ERD had a `SUBSCRIPTION` table while Chapter I called the
+system non-commercial. The panel settled it. The table was right; Chapter I is
+what needs revising.
+
+Nine of the project's rules still hold without exception, and two of them bind
+hardest here:
+
+- **Questions stay grounded in the learner's own uploaded material.** No seeded
+  or generated "official" examination questions, ever. Every practice and mock
+  examination screen says the items are AI-generated from the learner's own
+  material and are not official examination questions.
+- **Nothing official is invented.** Any subject-area weight, item count, time
+  limit or passing score carries `to_verify` and is shown as unconfirmed until
+  the team checks it against the governing body's published table of
+  specifications. See SCHEMA-NOTES.md 12.
+
+Mastery, readiness and recommendations stay arithmetic. A model call for any of
+them would be unexplainable to a panel and is forbidden for the same reason the
+mastery model always was.
+
+**Worth knowing before reading the brief: Generate Mock Examinations was never
+dropped.** It has been live since 16 September 2026 in `includes/exams.php`
+with 46 passing checks. What it lacked was a timer, subject-area weighting and
+a per-area breakdown. It is being extended, not rebuilt.
+
 ## Stack and how to run it
 
 - PHP 8.x, MySQL 8.0 / MariaDB, Apache. Patrick runs XAMPP on Windows.
