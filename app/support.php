@@ -134,6 +134,7 @@ $draftMessage = (string) ($draft['message'] ?? '');
                         id="request_type" name="request_type" required>
                   <option value="">Choose one</option>
                   <?php foreach (SUPPORT_TYPES as $key => $label): ?>
+                    <?php if (in_array($key, SUPPORT_FORM_HIDDEN_TYPES, true)) { continue; } ?>
                     <option value="<?= e($key) ?>"<?= $draftType === $key ? ' selected' : '' ?>>
                       <?= e($label) ?>
                     </option>
@@ -243,8 +244,8 @@ $draftMessage = (string) ($draft['message'] ?? '');
                   How has EduFlex been for you?
                 </div>
                 <div class="ef-card-sub" style="margin-bottom:14px;">
-                  Not a problem report. Tell the team what worked, what did not,
-                  and what you would change.
+                  Not a problem report. Rate your experience from 1 to
+                  <?= SUPPORT_RATING_MAX ?> stars.
                 </div>
 
                 <?php if ($feedbackOk): ?>
@@ -256,20 +257,33 @@ $draftMessage = (string) ($draft['message'] ?? '');
 
                 <form action="actions/feedback_submit.php" method="post">
                   <?= csrf_field() ?>
+                  <?php /* Radios, so it works with no JavaScript and with the
+                           keyboard (arrow keys move along the stars). The
+                           highlighting is CSS only: section 22 of eduflex.css. */ ?>
+                  <fieldset class="ef-field ef-stars-field">
+                    <legend class="ef-label">Your rating</legend>
+                    <div class="ef-stars">
+                      <?php for ($s = 1; $s <= SUPPORT_RATING_MAX; $s++): ?>
+                        <input type="radio" id="rating-<?= $s ?>" name="rating"
+                               value="<?= $s ?>"<?= $s === 1 ? ' required' : '' ?>>
+                        <label class="ef-star" for="rating-<?= $s ?>"
+                               title="<?= $s ?> of <?= SUPPORT_RATING_MAX ?>"><span
+                               aria-hidden="true">&#9733;</span><span
+                               class="visually-hidden"><?= $s ?> <?= $s === 1 ? 'star' : 'stars' ?></span></label>
+                      <?php endfor; ?>
+                    </div>
+                  </fieldset>
                   <div class="ef-field">
-                    <label class="ef-label" for="experience">Your experience</label>
+                    <label class="ef-label" for="experience">Comment (optional)</label>
                     <textarea class="ef-input" id="experience"
-                              name="experience" rows="5"
-                              minlength="<?= SUPPORT_MESSAGE_MIN ?>"
+                              name="experience" rows="3"
                               maxlength="<?= SUPPORT_MESSAGE_MAX ?>"
-                              placeholder="The practice questions were useful, but..."
-                              required><?= e($feedbackDraft) ?></textarea>
+                              placeholder="Anything you would like to add"><?= e($feedbackDraft) ?></textarea>
                     <p class="ef-note">
-                      At least <?= SUPPORT_MESSAGE_MIN ?> characters. Your name is
-                      attached, and only the project team can read it.
+                      Your name is attached, and only the project team can read it.
                     </p>
                   </div>
-                  <button class="ef-btn ef-btn-primary" type="submit">Send feedback</button>
+                  <button class="ef-btn ef-btn-primary" type="submit">Send rating</button>
                 </form>
               </section>
           </div>

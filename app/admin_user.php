@@ -11,6 +11,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/admin.php';
 require_once __DIR__ . '/../includes/avatar.php';
+require_once __DIR__ . '/../includes/subscription.php';
 admin_require();
 $account = admin_account((int) ($_GET['id'] ?? 0));
 if ($account === null) {
@@ -206,6 +207,61 @@ $date = static fn($value): string =>
                 </p>
               </section>
             <?php else: ?>
+
+              <?php
+              /* Manage Subscription, the team's side (3 December 2026). The
+                 only way a learner gets Premium or Institutional: no payment,
+                 the team grants it. subscription_assign() refuses team
+                 accounts itself and notifies the learner of a real change. */
+              $sub     = subscription_for($aid);
+              $subInst = $sub['institution']['institution_id'] ?? 0;
+              $insts   = array_filter(institution_list(), static fn(array $i): bool =>
+                             (int) $i['is_active'] === 1 || (int) $i['institution_id'] === (int) $subInst);
+              $subExp  = $sub['expires_at'] ? substr((string) $sub['expires_at'], 0, 10) : '';
+              ?>
+              <form class="ef-card ef-card-lg" action="actions/admin_user_plan.php" method="post" id="subscription">
+                <?= csrf_field() ?>
+                <input type="hidden" name="user_id" value="<?= $aid ?>">
+                <div class="ef-card-head" style="margin-bottom:6px;">
+                  <div class="ef-card-title">Subscription</div>
+                  <span class="ef-band ef-band-<?= e(subscription_status_band($sub['status'])) ?>"><?= e($sub['label']) ?></span>
+                </div>
+                <div class="ef-card-sub" style="margin-bottom:14px;">
+                  <?= e(subscription_since($sub)) ?><?= $sub['lapsed'] ? '. Lapsed: Free settings apply.' : '' ?>
+                  No payment is taken; the plan is granted here.
+                </div>
+                <div class="ef-field">
+                  <label class="ef-label" for="sub-plan">Plan</label>
+                  <select class="ef-input" id="sub-plan" name="plan_type">
+                    <?php foreach (plan_definitions() as $pk => $pd): ?>
+                      <option value="<?= e($pk) ?>" <?= $pk === $sub['plan'] ? 'selected' : '' ?>><?= e((string) $pd['label']) ?></option>
+                    <?php endforeach; ?>
+                  </select>
+                </div>
+                <div class="ef-field">
+                  <label class="ef-label" for="sub-status">Status</label>
+                  <select class="ef-input" id="sub-status" name="status">
+                    <?php foreach (SUBSCRIPTION_STATUSES as $st): ?>
+                      <option value="<?= e($st) ?>" <?= $st === $sub['status'] ? 'selected' : '' ?>><?= e(subscription_status_label($st)) ?></option>
+                    <?php endforeach; ?>
+                  </select>
+                </div>
+                <div class="ef-field">
+                  <label class="ef-label" for="sub-expires">Ends on <span class="ef-list-meta">(optional)</span></label>
+                  <input class="ef-input" id="sub-expires" name="expires_at" type="date" value="<?= e($subExp) ?>">
+                </div>
+                <div class="ef-field">
+                  <label class="ef-label" for="sub-inst">Institution</label>
+                  <select class="ef-input" id="sub-inst" name="institution_id">
+                    <option value="0">None</option>
+                    <?php foreach ($insts as $i): ?>
+                      <option value="<?= (int) $i['institution_id'] ?>" <?= (int) $i['institution_id'] === (int) $subInst ? 'selected' : '' ?>><?= e((string) $i['name']) ?></option>
+                    <?php endforeach; ?>
+                  </select>
+                  <p class="ef-note" style="margin-top:6px;">Required for the Institutional plan. Add schools under <a href="admin_plans.php#institutions">Plans and Institutions</a>.</p>
+                </div>
+                <button class="ef-btn ef-btn-primary ef-btn-block" type="submit">Save subscription</button>
+              </form>
 
               <form class="ef-card ef-card-lg" action="actions/admin_user_update.php" method="post">
                 <?= csrf_field() ?>

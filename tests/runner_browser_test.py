@@ -122,7 +122,13 @@ with sync_playwright() as p:
     print("        stored items: %s" % items)
 
     print("\nStarting the attempt")
-    start = page.query_selector('form[action="actions/attempt_start.php"] button')
+    # Since 3 December 2026 a set opens on its score history page and never
+    # starts by itself; the learner presses Start Practice there.
+    page.click('a[href^="practice_set.php"]')
+    page.wait_for_load_state("networkidle")
+    check("the set opens on its history page, not in an attempt",
+          "practice_set.php" in page.url and "Not Attempted Yet" in page.inner_text("body"))
+    start = page.query_selector('button[data-start-set]')
     check("the Start button is live", start is not None and not start.is_disabled())
     start.click()
     page.wait_for_load_state("networkidle")

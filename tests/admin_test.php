@@ -55,7 +55,8 @@ CREATE TABLE support_request (
   user_id INTEGER NOT NULL, request_type TEXT NOT NULL,
   subject TEXT NOT NULL, message TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'open',
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  bell_dismissed_reply INTEGER NULL DEFAULT NULL);
 CREATE TABLE support_reply (
   reply_id INTEGER PRIMARY KEY AUTOINCREMENT,
   request_id INTEGER NOT NULL, author_id INTEGER NULL,
@@ -268,6 +269,26 @@ section('What the screen offers');
 check('the actions are a subset of the real statuses', (function () {
     foreach (array_keys(ADMIN_STATUS_ACTIONS) as $status) {
         if (!in_array($status, SUPPORT_STATUSES, true)) { return false; }
+    }
+    return true;
+})());
+
+check('the help desk neither offers nor counts Closed',
+    !array_key_exists('closed', ADMIN_STATUS_ACTIONS)
+    && !in_array('closed', ADMIN_SHOWN_STATUSES, true));
+
+check('the team bell lists waiting requests through admin_bell_items(), not notifications.php', (function () {
+    $top = (string) file_get_contents(__DIR__ . '/../partials/topbar.php');
+    $lib = (string) file_get_contents(__DIR__ . '/../includes/admin.php');
+    return str_contains($top, 'ef-bell-menu')
+        && str_contains($top, 'admin_bell_items(')
+        && preg_match('/function admin_bell_items\(.*?admin_needs_reply\(/s', $lib) === 1
+        && str_contains($top, 'admin_thread.php?id=');
+})());
+
+check('every status the help desk shows is a real one', (function () {
+    foreach (ADMIN_SHOWN_STATUSES as $s) {
+        if (!in_array($s, SUPPORT_STATUSES, true)) { return false; }
     }
     return true;
 })());
@@ -869,18 +890,92 @@ check('and checks CSRF and the method', (function () use ($endpoint) {
         && str_contains($endpoint, "REQUEST_METHOD'] !== 'POST'");
 })());
 
-check('it stores through support_create(), not a raw INSERT', (function () use ($endpoint) {
-    // So the length rules, the type whitelist and the escaping are the same
-    // ones the request form already uses.
-    return str_contains($endpoint, 'support_create(')
+check('it stores through support_rating_create(), not a raw INSERT', (function () use ($endpoint) {
+    return str_contains($endpoint, 'support_rating_create(')
         && !str_contains($endpoint, 'INSERT INTO');
 })());
 
-check('it files as a suggestion, so it reaches Manage Feedback',
-    str_contains($endpoint, "'suggestion'"));
+check('the box is five star radios, not a required message', (function () use ($support) {
+    return str_contains($support, 'name="rating"')
+        && substr_count($support, 'class="ef-star"') === 1   // one label, in a loop to SUPPORT_RATING_MAX
+        && str_contains($support, 'SUPPORT_RATING_MAX')
+        && !preg_match('/name="experience"[^>]*required/s', $support);
+})());
 
 check('a suggestion really is one of the feedback types',
     in_array('suggestion', ADMIN_FEEDBACK_TYPES, true));
+
+section('Star ratings');
+
+check('the scale is 1 to 5', SUPPORT_RATING_MAX === 5);
+
+$pdo->beginTransaction();
+
+check('0, 6 and -1 stars are all refused', (function () {
+    foreach ([0, 6, -1] as $bad) {
+        if (support_rating_create(2, $bad, '')['ok']) { return false; }
+    }
+    return true;
+})());
+
+check('a rating with no comment is stored, and says so', (function () use ($pdo) {
+    $r = support_rating_create(2, 4, '');
+    if (!$r['ok']) { return false; }
+    $row = $pdo->query('SELECT * FROM support_request WHERE request_id = ' . (int) $r['request_id'])->fetch();
+    return $row['request_type'] === 'suggestion'
+        && $row['message'] === SUPPORT_RATING_NO_COMMENT
+        && support_rating_of($row) === 4;
+})());
+
+check('a short comment is fine on a rating, unlike on a request', (function () {
+    return support_rating_create(3, 5, 'Great!')['ok']
+        && !support_create(3, 'suggestion', 'x', 'Great!')['ok'];
+})());
+
+check('one star reads "1 star", and still parses',
+    support_rating_of(['request_type' => 'suggestion', 'subject' => support_rating_subject(1)]) === 1
+    && str_starts_with(support_rating_subject(1), 'Rated 1 of 5 star,'));
+
+check('a rating lands in Manage Feedback', (function () {
+    foreach (admin_feedback() as $row) {
+        if (support_rating_of($row) !== null) { return true; }
+    }
+    return false;
+})());
+
+check('the summary counts, averages and splits by star', (function () {
+    $s = support_rating_summary();
+    return $s['count'] === 2 && $s['average'] === 4.5
+        && $s['by_star'][4] === 1 && $s['by_star'][5] === 1 && $s['by_star'][1] === 0;
+})());
+
+$pdo->rollBack();
+
+check('an ordinary suggestion is not mistaken for a rating',
+    support_rating_of(['request_type' => 'suggestion', 'subject' => 'Dark mode']) === null);
+
+check('nor is a bug report that happens to start "Rated"',
+    support_rating_of(['request_type' => 'bug', 'subject' => 'Rated 3 of 5 stars, 1 Dec 2026']) === null);
+
+check('no ratings reads as none, not as zero stars', (function () {
+    $s = support_rating_summary();
+    return $s['count'] === 0 && $s['average'] === null;
+})());
+
+check('the read-only stars speak the number', (function () {
+    $h = support_stars_html(3);
+    return str_contains($h, 'aria-label="3 out of 5 stars"')
+        && substr_count($h, 'class="is-on"') === 3;
+})());
+
+check('the team card shows a rating as stars', (function () {
+    $p = (string) file_get_contents(__DIR__ . '/../partials/admin_request.php');
+    return str_contains($p, 'support_rating_of(') && str_contains($p, 'support_stars_html(');
+})());
+
+check('Manage Feedback shows the average', str_contains(
+    (string) file_get_contents(__DIR__ . '/../app/admin_feedback.php'),
+    'support_rating_summary()'));
 
 check('a rejected message is handed back rather than lost',
     str_contains($endpoint, "flash_set('feedback_draft'"));
@@ -1370,6 +1465,69 @@ check('team accounts get no edit, status or delete form', (function () {
     $else = strpos($src, '<?php else: ?>', (int) $team);
     $form = strpos($src, 'actions/admin_user_update.php');
     return $team !== false && $else !== false && $form > $else;
+})());
+
+/* ------------------------------------------------ dismissing from the bell */
+
+/* 3 December 2026. The team can clear a request from its bell. It hides the
+   request from the bell only, and the learner's next message brings it back.
+   SCHEMA-NOTES.md section 12. */
+
+section('Dismissing from the team bell');
+
+$pdo->exec("INSERT INTO support_request (user_id, request_type, subject, message, status)
+            VALUES (2, 'bug', 'Bell test one', 'First bell test.', 'open'),
+                   (2, 'bug', 'Bell test two', 'Second bell test.', 'open')");
+$bellA = (int) $pdo->query("SELECT request_id FROM support_request WHERE subject = 'Bell test one'")->fetchColumn();
+$bellB = (int) $pdo->query("SELECT request_id FROM support_request WHERE subject = 'Bell test two'")->fetchColumn();
+$inBell = static fn(int $id): bool =>
+    in_array($id, array_map(static fn($r) => (int) $r['request_id'], admin_bell_items()), true);
+
+check('both new requests are in the bell',      $inBell($bellA) && $inBell($bellB));
+check('one can be dismissed',                   admin_bell_dismiss($bellA) === true);
+check('it leaves the bell',                     !$inBell($bellA));
+check('the other one stays',                    $inBell($bellB));
+check('the request itself is untouched',        (string) admin_request($bellA)['status'] === 'open');
+check('it still counts as needing a reply on the dashboard',
+    admin_needs_reply(admin_request($bellA)));
+check('dismissing it again changes nothing',    admin_bell_dismiss($bellA) === false);
+
+support_learner_reply(2, $bellA, 'Any news on this?');
+check('the learner writing again brings it back', $inBell($bellA));
+
+admin_reply(1, $bellA, 'Looking at it now.');
+check('a request the team has answered cannot be dismissed', admin_bell_dismiss($bellA) === false);
+check('an unknown request cannot be dismissed', admin_bell_dismiss(999999) === false);
+check('an id of zero cannot be dismissed',      admin_bell_dismiss(0) === false);
+
+check('dismiss all clears the bell', (function () use ($inBell, $bellB) {
+    $before = count(admin_bell_items());
+    return $before > 0 && admin_bell_dismiss_all() === $before
+        && admin_bell_items() === [] && !$inBell($bellB);
+})());
+check('and the queue still has them',           admin_needs_reply(admin_request($bellB)));
+
+check('the dismiss endpoint is gated, POST-only and CSRF-checked', (function () {
+    $src = (string) file_get_contents(__DIR__ . '/../app/actions/admin_bell_dismiss.php');
+    $gate = strpos($src, 'admin_require();');
+    $act  = strpos($src, 'admin_bell_dismiss((int)');
+    return $gate !== false && $act !== false && $gate < $act
+        && str_contains($src, 'csrf_check(')
+        && str_contains($src, "\$_SERVER['REQUEST_METHOD'] !== 'POST'");
+})());
+check('its return page comes from a fixed list, never the POST as given', (function () {
+    $src = (string) file_get_contents(__DIR__ . '/../app/actions/admin_bell_dismiss.php');
+    return str_contains($src, 'in_array($page, $pages, true)')
+        && str_contains($src, '(int) ($_POST[\'back_id\']');
+})());
+check('the new column reached all three schema files and migrate.php', (function () {
+    foreach (['database/01_schema.sql', 'database/02_migrations.sql',
+              'database/SCHEMA-NOTES.md', 'tools/migrate.php'] as $f) {
+        if (!str_contains((string) file_get_contents(__DIR__ . '/../' . $f), 'bell_dismissed_reply')) {
+            return false;
+        }
+    }
+    return true;
 })());
 
 echo "\n===========================\n";

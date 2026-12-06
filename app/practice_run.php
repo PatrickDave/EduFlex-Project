@@ -11,6 +11,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/attempts.php';
 require_once __DIR__ . '/../includes/exams.php';
+require_once __DIR__ . '/../includes/assessments.php';
 
 /* The shell prints markup as soon as the body runs, so the attempt has to be
    resolved here, while a redirect is still possible. auth_require_login()
@@ -102,10 +103,363 @@ $isExam    = exam_is_exam($attempt['activity_type'] ?? null);
 $topicName = $attempt['topic_name'] !== null
     ? (string) $attempt['topic_name']
     : ($isExam ? 'Several topics' : 'Untitled topic');
+/* Identification Practice and the Mock Examination are taken as a paper: every
+   question on one page, one Submit. Practice sets keep the one-at-a-time
+   runner below. includes/assessments.php. */
+$isPaper   = assess_is_paper($attempt['activity_type'] ?? null);
+$isIdent   = ($attempt['activity_type'] ?? '') === ASSESS_TYPE_IDENTIFICATION;
+$runError  = flash_get('error');
+$runOk     = flash_get('practice_ok');
 ?>
       <div class="ef-content">
 
-<?php if ($finished): ?>
+<?php if ($isPaper && $finished): ?>
+<?php
+  $review   = assess_review($attemptId, $uid);
+  $summary  = assess_summary($review);
+  $score    = (float) $attempt['score'];
+  $correct  = count(array_filter($review, static fn(array $r): bool => $r['is_correct']));
+  $wrong    = count($review) - $correct;
+  $aiJudged = count(array_filter($review, static fn(array $r): bool => $r['method'] === 'ai'));
+  $tone     = $score >= MASTERY_MASTERED_AT ? 'mastered'
+            : ($score >= MASTERY_DEVELOPING_AT ? 'developing' : 'weak');
+  $letters  = ['A', 'B', 'C', 'D', 'E', 'F'];
+  $pct      = static fn(int $c, int $t): int => $t > 0 ? (int) round($c / $t * 100) : 0;
+?>
+        <div class="ef-page-head">
+          <div>
+            <h2><?= $isIdent ? 'Identification result' : 'Examination result' ?></h2>
+            <p><?= e((string) $attempt['title']) ?></p>
+          </div>
+          <a class="ef-btn ef-btn-ghost" href="practice.php">Back to practice</a>
+        </div>
+
+        <?php if ($runError): ?><div class="ef-alert ef-alert-error"><?= e((string) $runError) ?></div><?php endif; ?>
+
+        <div class="ef-runner ef-runner-wide">
+          <section class="ef-card ef-card-lg ef-paper-score">
+            <div class="ef-score-ring ef-ring-<?= e($tone) ?>">
+              <div class="ef-score-value"><?= round($score) ?>%</div>
+              <div class="ef-score-label">Score</div>
+            </div>
+            <div class="ef-paper-score-main">
+              <p class="ef-paper-score-line"><?= $correct ?> of <?= count($review) ?> correct</p>
+              <div class="ef-stats ef-paper-stats">
+                <?php foreach ([ITEM_MC => 'Multiple choice', ITEM_ID => 'Identification'] as $type => $label): ?>
+                  <?php $t = $summary['by_type'][$type]; if ($t['total'] === 0) { continue; } ?>
+                  <div class="ef-stat">
+                    <div class="ef-stat-label"><?= e($label) ?></div>
+                    <div class="ef-stat-value"><?= $t['correct'] ?>/<?= $t['total'] ?></div>
+                    <div class="ef-list-meta"><?= $pct($t['correct'], $t['total']) ?>%</div>
+                  </div>
+                <?php endforeach; ?>
+                <div class="ef-stat">
+                  <div class="ef-stat-label">To review</div>
+                  <div class="ef-stat-value"><?= $wrong ?></div>
+                  <div class="ef-list-meta">wrong or blank</div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="ef-card ef-card-lg" style="margin-top:20px;">
+            <div class="ef-card-title" style="margin-bottom:6px;">Your performance</div>
+            <div class="ef-card-sub" style="margin-bottom:14px;">
+              By topic, weakest first. Every answer here has already counted toward that
+              topic's mastery, at the same weighting a practice answer carries.
+            </div>
+            <?php if ($summary['improve']): ?>
+              <div class="ef-paper-improve">
+                <strong>Needs improvement:</strong>
+                <?= e(implode(', ', $summary['improve'])) ?>.
+                Practise these next; the Practice screen recommends the weakest one first.
+              </div>
+            <?php else: ?>
+              <div class="ef-paper-improve ef-paper-improve-ok">
+                <strong>No topic fell below <?= (int) MASTERY_DEVELOPING_AT ?>%.</strong>
+                Keep going, or take a fresh paper to confirm it.
+              </div>
+            <?php endif; ?>
+            <div style="overflow-x:auto;">
+              <table class="ef-table">
+                <thead><tr><th>Topic</th><th>Correct</th><th>Score</th></tr></thead>
+                <tbody>
+                <?php foreach ($summary['by_topic'] as $row): ?>
+                  <?php $band = mastery_band((float) $row['pct'], MASTERY_MIN_ITEMS); ?>
+                  <tr>
+                    <td><?= e($row['topic']) ?></td>
+                    <td><?= (int) $row['correct'] ?> of <?= (int) $row['total'] ?></td>
+                    <td><span class="ef-band ef-band-<?= e($band) ?>"><?= round((float) $row['pct']) ?>%</span></td>
+                  </tr>
+                <?php endforeach; ?>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="ef-card ef-card-lg" style="margin-top:20px;">
+            <div class="ef-card-head">
+              <div class="ef-card-title">Answers and explanations</div>
+              <?php if ($wrong > 0): ?>
+                <button class="ef-btn ef-btn-ghost ef-btn-sm" type="button" data-only-wrong
+                        aria-pressed="false">Show only the <?= $wrong ?> to review</button>
+              <?php endif; ?>
+            </div>
+
+            <?php foreach ($review as $i => $r): ?>
+              <div class="ef-review-item ef-paper-review<?= $r['is_correct'] ? ' is-right' : ' is-wrong' ?>">
+                <div class="ef-paper-q-meta">
+                  <span class="ef-paper-num"><?= $i + 1 ?></span>
+                  <span class="ef-paper-type"><?= $r['item_type'] === ITEM_ID ? 'Identification' : 'Multiple choice' ?></span>
+                  <?php if ($r['topic'] !== ''): ?><span class="ef-list-meta" style="margin:0;"><?= e($r['topic']) ?></span><?php endif; ?>
+                  <span class="<?= $r['is_correct'] ? 'ef-review-right' : 'ef-review-wrong' ?>" style="margin-left:auto;">
+                    <?= $r['is_correct'] ? 'Correct' : ($r['answered'] ? 'Incorrect' : 'Not answered') ?>
+                  </span>
+                </div>
+                <div class="ef-review-q"><?= e($r['question_text']) ?></div>
+
+                <?php if ($r['item_type'] === ITEM_MC): ?>
+                  <ul class="ef-paper-opts">
+                    <?php foreach ($r['options'] as $n => $opt): ?>
+                      <?php
+                        $isKey    = mb_strtolower(trim($opt)) === mb_strtolower(trim($r['correct_answer']));
+                        $isChosen = $r['user_answer'] !== null
+                                    && mb_strtolower(trim($opt)) === mb_strtolower(trim((string) $r['user_answer']));
+                      ?>
+                      <li class="<?= $isKey ? 'is-key' : '' ?><?= $isChosen && !$isKey ? ' is-chosen-wrong' : '' ?>">
+                        <span class="ef-option-key"><?= e($letters[$n] ?? (string) ($n + 1)) ?></span>
+                        <span><?= e($opt) ?></span>
+                        <?php if ($isKey): ?><span class="ef-paper-tag">Correct answer</span><?php endif; ?>
+                        <?php if ($isChosen): ?><span class="ef-paper-tag ef-paper-tag-you">Your answer</span><?php endif; ?>
+                      </li>
+                    <?php endforeach; ?>
+                  </ul>
+                <?php else: ?>
+                  <div class="ef-review-line">
+                    Your answer:
+                    <strong><?= $r['answered'] ? e((string) $r['user_answer']) : '<em>left blank</em>' ?></strong>
+                    <br>
+                    Correct answer: <strong><?= e($r['correct_answer']) ?></strong>
+                    <?php if ($r['accepted']): ?>
+                      <span class="ef-list-meta">(also accepted: <?= e(implode(', ', $r['accepted'])) ?>)</span>
+                    <?php endif; ?>
+                    <?php if ($r['method'] === 'accepted'): ?>
+                      <br><span class="ef-paper-how">Accepted: matches an alternative way of writing the answer.</span>
+                    <?php elseif ($r['method'] === 'ai'): ?>
+                      <br><span class="ef-paper-how">
+                        <?= $r['is_correct'] ? 'Accepted by the AI checker as the same answer' : 'Checked by the AI checker and not accepted' ?><?= $r['detail'] !== null && $r['detail'] !== '' ? ': ' . e((string) $r['detail']) : '.' ?>
+                      </span>
+                    <?php elseif ($r['method'] === 'none' && $r['detail']): ?>
+                      <br><span class="ef-paper-how"><?= e((string) $r['detail']) ?></span>
+                    <?php endif; ?>
+                  </div>
+                <?php endif; ?>
+
+                <?php if ($r['explanation'] !== null && $r['explanation'] !== ''): ?>
+                  <div class="ef-paper-explain<?= $r['is_correct'] ? '' : ' is-emphasis' ?>">
+                    <strong><?= $r['is_correct'] ? 'Why:' : 'Explanation:' ?></strong>
+                    <?= e((string) $r['explanation']) ?>
+                  </div>
+                <?php endif; ?>
+              </div>
+            <?php endforeach; ?>
+          </section>
+
+          <section class="ef-card ef-card-sky" style="margin-top:20px;">
+            <span class="ef-eyebrow">Responsible AI</span>
+            <p class="ef-second" style="font-size:12.5px;margin-top:8px;line-height:1.6;">
+              These questions were written by a language model from your own material and
+              checked automatically before being stored. Typed answers were marked against the
+              answer key first; <?= $aiJudged === 0 ? 'none needed' : $aiJudged . ' needed' ?>
+              the AI checker, and each of those says so above. If a mark looks wrong, trust
+              your material over EduFlex and report it from the Support page.
+            </p>
+          </section>
+
+          <div class="ef-runner-foot">
+            <form method="post" action="actions/attempt_start.php" style="margin:0;">
+              <?= csrf_field() ?>
+              <input type="hidden" name="activity_id" value="<?= (int) $attempt['activity_id'] ?>">
+              <button class="ef-btn ef-btn-ghost" type="submit">Retake in a new order</button>
+            </form>
+            <a class="ef-btn ef-btn-primary" href="practice.php">Back to practice</a>
+          </div>
+        </div>
+
+      <script>
+      document.addEventListener('DOMContentLoaded', function () {
+        // The paper is marked, so the answers kept in this browser can go.
+        try { window.localStorage.removeItem('eduflex-paper-' + <?= $attemptId ?>); } catch (err) {}
+
+        $('[data-only-wrong]').on('click', function () {
+          var on = $(this).attr('aria-pressed') !== 'true';
+          $(this).attr('aria-pressed', on ? 'true' : 'false')
+                 .text(on ? 'Show every question' : $(this).data('label-off') || 'Show only the ones to review');
+          $('.ef-paper-review.is-right').prop('hidden', on);
+        }).each(function () { $(this).data('label-off', $(this).text()); });
+      });
+      </script>
+
+<?php elseif ($isPaper): ?>
+<?php
+  $paper     = assess_paper_items($attemptId, (int) $attempt['activity_id']);
+  $mcCount   = count(array_filter($paper, static fn(array $q): bool => $q['item_type'] === ITEM_MC));
+  $idCount   = count($paper) - $mcCount;
+  $letters   = ['A', 'B', 'C', 'D', 'E', 'F'];
+  $submitLbl = $isIdent ? 'Submit answers' : 'Submit Examination';
+?>
+        <div class="ef-page-head">
+          <div>
+            <h2><?= $isIdent ? 'Identification Practice' : 'Mock Examination' ?></h2>
+            <p>
+              <?= count($paper) ?> questions
+              <?php if ($mcCount > 0): ?>&middot; <?= $mcCount ?> multiple choice<?php endif; ?>
+              <?php if ($idCount > 0): ?>&middot; <?= $idCount ?> identification<?php endif; ?>
+            </p>
+          </div>
+          <a class="ef-btn ef-btn-ghost" href="practice.php">Leave</a>
+        </div>
+
+        <?php if ($runOk): ?><div class="ef-alert ef-alert-ok"><?= e((string) $runOk) ?></div><?php endif; ?>
+        <?php if ($runError): ?><div class="ef-alert ef-alert-error"><?= e((string) $runError) ?></div><?php endif; ?>
+
+        <div class="ef-runner ef-runner-wide" data-paper="<?= $attemptId ?>" data-total="<?= count($paper) ?>">
+
+          <div class="ef-paper-bar">
+            <div class="ef-paper-bar-text">
+              <strong data-answered>0</strong> of <?= count($paper) ?> answered
+            </div>
+            <div class="ef-runner-bar" style="flex:1;margin:0;"><div class="ef-runner-fill"></div></div>
+            <button class="ef-btn ef-btn-primary ef-btn-sm" type="submit" form="ef-paper-form"
+                    data-loading-text="Marking...">
+              <?= e($submitLbl) ?>
+            </button>
+          </div>
+
+          <p class="ef-note" style="margin:0 0 14px;">
+            Answer in any order; nothing is marked until you submit. Multiple choice: pick one
+            of A to D. Identification: type the term, name or number. Capitals, spacing and
+            punctuation do not matter. Your answers are kept in this browser if you leave and
+            come back.
+          </p>
+
+          <form id="ef-paper-form" method="post" action="actions/assessment_submit.php" autocomplete="off">
+            <?= csrf_field() ?>
+            <input type="hidden" name="attempt_id" value="<?= $attemptId ?>">
+
+            <?php foreach ($paper as $i => $q): ?>
+              <fieldset class="ef-card ef-paper-q" data-q="<?= (int) $q['item_id'] ?>"
+                        <?= $q['answered'] ? 'disabled' : '' ?>>
+                <legend class="ef-paper-q-meta">
+                  <span class="ef-paper-num"><?= $i + 1 ?></span>
+                  <span class="ef-paper-type"><?= $q['item_type'] === ITEM_ID ? 'Identification' : 'Multiple choice' ?></span>
+                </legend>
+                <div class="ef-q-text"><?= e($q['question_text']) ?></div>
+
+                <?php if ($q['answered']): ?>
+                  <p class="ef-note">Already answered earlier: <?= e((string) ($q['user_answer'] ?? 'skipped')) ?></p>
+                <?php elseif ($q['item_type'] === ITEM_MC): ?>
+                  <div class="ef-paper-options">
+                    <?php foreach ($q['options'] as $n => $opt): ?>
+                      <label class="ef-paper-opt">
+                        <input type="radio" name="answer[<?= (int) $q['item_id'] ?>]" value="<?= e($opt) ?>">
+                        <span class="ef-option-key"><?= e($letters[$n] ?? (string) ($n + 1)) ?></span>
+                        <span><?= e($opt) ?></span>
+                      </label>
+                    <?php endforeach; ?>
+                  </div>
+                <?php else: ?>
+                  <label class="ef-label" for="ans-<?= (int) $q['item_id'] ?>" style="margin-top:10px;">Your answer</label>
+                  <input class="ef-input ef-paper-text" type="text" id="ans-<?= (int) $q['item_id'] ?>"
+                         name="answer[<?= (int) $q['item_id'] ?>]" maxlength="<?= (int) IDENT_ANSWER_MAX ?>"
+                         autocomplete="off" spellcheck="false" placeholder="Type the answer">
+                <?php endif; ?>
+              </fieldset>
+            <?php endforeach; ?>
+
+            <div class="ef-runner-foot">
+              <span class="ef-note" data-left></span>
+              <button class="ef-btn ef-btn-primary" type="submit" data-loading-text="Marking your answers...">
+                <?= e($submitLbl) ?>
+              </button>
+            </div>
+          </form>
+        </div>
+
+      <script>
+      document.addEventListener('DOMContentLoaded', function () {
+        var $runner = $('[data-paper]');
+        var total   = parseInt($runner.data('total'), 10) || 0;
+        var store   = 'eduflex-paper-' + $runner.data('paper');
+        var $form   = $('#ef-paper-form');
+
+        function answers() {
+          var out = {};
+          $form.find('input[type="radio"]:checked, input.ef-paper-text').each(function () {
+            if (this.value !== '') { out[this.name] = this.value; }
+          });
+          return out;
+        }
+        function count() {
+          var n = 0;
+          $form.find('fieldset[data-q]').each(function () {
+            var $q = $(this);
+            if ($q.prop('disabled') || $q.find('input[type="radio"]:checked').length
+                || $.trim($q.find('input.ef-paper-text').val() || '') !== '') { n++; }
+          });
+          $('[data-answered]').text(n);
+          $runner.find('.ef-runner-fill').css('width', (total ? n / total * 100 : 0) + '%');
+          var left = total - n;
+          $('[data-left]').text(left > 0 ? left + ' still unanswered' : 'Every question answered');
+          return n;
+        }
+
+        /* Restore what was typed before, so a closed tab or a dropped
+           connection does not cost the learner a long paper. Kept in this
+           browser only; nothing is sent until Submit. */
+        try {
+          var saved = JSON.parse(window.localStorage.getItem(store) || '{}');
+          $.each(saved, function (name, value) {
+            var $f = $form.find('[name="' + name.replace(/"/g, '') + '"]');
+            if ($f.is(':radio')) {
+              $f.filter(function () { return this.value === value; }).prop('checked', true);
+            } else {
+              $f.val(value);
+            }
+          });
+        } catch (err) {}
+
+        $form.on('input change', 'input', function () {
+          try { window.localStorage.setItem(store, JSON.stringify(answers())); } catch (err) {}
+          count();
+        });
+
+        // Enter in a typed answer moves on rather than submitting the paper.
+        $form.on('keydown', 'input.ef-paper-text', function (e) {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            var $all = $form.find('input.ef-paper-text:enabled');
+            var $next = $all.eq($all.index(this) + 1);
+            if ($next.length) { $next.focus(); }
+          }
+        });
+
+        $form.on('submit', function (e) {
+          var left = total - count();
+          if (left > 0 && !window.confirm(left + (left === 1 ? ' question is' : ' questions are')
+              + ' unanswered and will be marked wrong. Submit anyway?')) {
+            e.preventDefault();
+          }
+          /* The saved answers are NOT cleared here. If the submit fails (an
+             expired session, a dropped connection) they are still needed. The
+             result page clears them once the paper is really marked. */
+        });
+
+        count();
+      });
+      </script>
+
+<?php elseif ($finished): ?>
 <?php
   $review  = attempt_review($attemptId, $uid);
   $score   = (float) $attempt['score'];
@@ -154,6 +508,32 @@ $topicName = $attempt['topic_name'] !== null
                 &middot; <?= e((string) $attempt['bloom_level']) ?> level
               <?php endif; ?>
             </p>
+            <?php
+            /* Compared with the attempt before this one on the same set
+               (3 December 2026). Read from the attempt rows, all kept. */
+            $runHist = attempt_history((int) $attempt['activity_id'], $uid);
+            $thisRow = null;
+            $before  = null;
+            foreach ($runHist['completed'] ?? [] as $hRow) {
+                if ((int) $hRow['attempt_id'] === $attemptId) { $thisRow = $hRow; break; }
+                $before = $hRow;
+            }
+            ?>
+            <?php if ($thisRow !== null): ?>
+              <div class="ef-set-result-compare">
+                <?php /* One span per idea: the container is a flex row, and loose
+                         text beside <strong> would become separate flex items. */ ?>
+                <?php if ($before === null): ?>
+                  <span>First attempt on this set.</span>
+                <?php else: ?>
+                  <span>Previous attempt: <strong><?= round((float) $before['score']) ?>%</strong>
+                    (<?= (int) $before['correct'] ?> of <?= (int) $before['total_items'] ?>)
+                    &rarr; now <strong><?= round((float) $thisRow['score']) ?>%</strong></span>
+                  <span class="ef-trend ef-trend-<?= e((string) $thisRow['trend']) ?>"><?= e(attempt_trend_label($thisRow['delta'])) ?></span>
+                <?php endif; ?>
+                <a class="ef-assess-link" href="practice_set.php?activity=<?= (int) $attempt['activity_id'] ?>">Score history</a>
+              </div>
+            <?php endif; ?>
           </section>
 
           <?php
@@ -285,6 +665,7 @@ $topicName = $attempt['topic_name'] !== null
 
           <div class="ef-runner-foot">
             <a class="ef-btn ef-btn-ghost" href="dashboard.php">See your dashboard</a>
+            <a class="ef-btn ef-btn-ghost" href="practice_set.php?activity=<?= (int) $attempt['activity_id'] ?>">Score history and retake</a>
             <a class="ef-btn ef-btn-primary" href="practice.php">Practise again</a>
           </div>
         </div>

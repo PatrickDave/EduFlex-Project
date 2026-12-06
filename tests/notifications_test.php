@@ -431,6 +431,55 @@ check('marking all read clears this learner only', (function () {
 check('marking all read again changes nothing', notifications_mark_all_read(1) === 0);
 check('the rows are still there to read',       count(notifications_list(1)) === 3);
 
+section('Deleting is scoped to one learner');
+
+check('a learner cannot delete another learner\'s row',
+    notifications_delete($otherId, 1) === false);
+check('and that row is still there',            count(notifications_list(2)) === 1);
+check('an unknown id deletes nothing',          notifications_delete(999999, 1) === false);
+check('an id of zero deletes nothing',          notifications_delete(0, 1) === false);
+check('a learner can delete their own row',     notifications_delete($ownId, 1) === true);
+check('the row is gone from their list',        count(notifications_list(1)) === 2);
+check('the totals follow',
+    notifications_totals(1) === ['total' => 2, 'unread' => 0]);
+check('deleting the same row again reports nothing',
+    notifications_delete($ownId, 1) === false);
+check('the other learner is untouched',
+    notifications_totals(2) === ['total' => 1, 'unread' => 1]);
+
+check('deleting an unread row drops the unread count', (function () use ($pdo) {
+    notify(1, 'system', 'Unread then deleted', 'Body text for the first learner.');
+    $id = (int) $pdo->query("SELECT notification_id FROM notification
+                              WHERE title = 'Unread then deleted'")->fetchColumn();
+    $before = notifications_unread_count(1);
+    return $before === 1 && notifications_delete($id, 1)
+        && notifications_unread_count(1) === 0;
+})());
+
+section('Deleting all is scoped to one learner');
+
+notify(1, 'system', 'Delete-all one', 'Body text for the first learner.');
+notify(1, 'system', 'Delete-all two', 'Body text for the first learner.');
+$mineBefore  = notifications_totals(1)['total'];
+$otherBefore = notifications_totals(2);
+
+check('delete all reports how many rows went',
+    $mineBefore > 0 && notifications_delete_all(1) === $mineBefore);
+check('this learner has nothing left',
+    notifications_totals(1) === ['total' => 0, 'unread' => 0]);
+check('the other learner keeps every row',
+    notifications_totals(2) === $otherBefore && $otherBefore['total'] === 1);
+check('delete all on an empty list changes nothing', notifications_delete_all(1) === 0);
+check('a user id of zero deletes nothing',          notifications_delete_all(0) === 0);
+
+check('the delete endpoint checks CSRF and scopes by the signed-in user', (function () {
+    $src = (string) file_get_contents(__DIR__ . '/../app/actions/notifications_delete.php');
+    return str_contains($src, 'csrf_check(')
+        && str_contains($src, "\$_SERVER['REQUEST_METHOD'] !== 'POST'")
+        && str_contains($src, 'notifications_delete($id, $uid)')
+        && str_contains($src, "\$uid = (int) \$user['user_id']");
+})());
+
 /* ------------------------------------------------------------ presentation */
 
 section('Presentation helpers');

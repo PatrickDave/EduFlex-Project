@@ -60,10 +60,92 @@ CREATE TABLE subscription (
   status          VARCHAR(20) NOT NULL DEFAULT 'active',
   started_at      DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   expires_at      DATETIME        NULL DEFAULT NULL,
+  -- ADDED 2026-12-03: how the plan was switched on: team, demo or self.
+  -- See SCHEMA-NOTES.md 16.
+  activation      VARCHAR(10)     NULL DEFAULT NULL,
   PRIMARY KEY (subscription_id),
   UNIQUE KEY uq_subscription_user (user_id),
   CONSTRAINT fk_subscription_user FOREIGN KEY (user_id)
     REFERENCES user (user_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+
+-- ---------------------------------------------------------------------------
+-- PLAN, INSTITUTION, INSTITUTION MEMBER  (ADDED 2026-12-03, not in Chapter III)
+--
+-- The business model the capstone panel recommended: Free, Premium and
+-- Institutional. `plan` holds each plan's live settings so the EduFlex team
+-- can change them from the admin dashboard; NULL limits mean unlimited.
+-- No payment of any kind: plans are granted by the team. A learner belongs
+-- to at most one institution. See SCHEMA-NOTES.md 15.
+-- ---------------------------------------------------------------------------
+CREATE TABLE plan (
+  plan_key           VARCHAR(20)  NOT NULL,
+  label              VARCHAR(40)  NOT NULL,
+  summary            VARCHAR(255) NOT NULL,
+  price_note         VARCHAR(120) NOT NULL DEFAULT '',
+  -- Monthly price in Philippine pesos (2026-12-03). Planned pricing only:
+  -- no payment is collected in this version. SCHEMA-NOTES.md 16.
+  price_monthly      DECIMAL(8,2) NOT NULL DEFAULT 0.00,
+  daily_generations  INT(11)          NULL DEFAULT NULL,
+  weekly_mock_exams  INT(11)          NULL DEFAULT NULL,
+  advanced_analytics TINYINT(1)   NOT NULL DEFAULT 0,
+  study_plan         TINYINT(1)   NOT NULL DEFAULT 0,
+  group_access       TINYINT(1)   NOT NULL DEFAULT 0,
+  is_offered         TINYINT(1)   NOT NULL DEFAULT 1,
+  sort_order         INT(11)      NOT NULL DEFAULT 0,
+  updated_at         DATETIME         NULL DEFAULT NULL,
+  PRIMARY KEY (plan_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT INTO plan (plan_key, label, summary, price_note, price_monthly, daily_generations,
+                  weekly_mock_exams, advanced_analytics, study_plan, group_access, is_offered, sort_order) VALUES
+  ('free', 'Free', 'Every core feature of EduFlex, with a daily allowance of new AI-written questions.',
+   'Free for every student, always.', 0.00, 10, 1, 0, 0, 0, 1, 1),
+  ('premium', 'Student Premium', 'The best value for most students: four times the questions, weekly mock exams, analytics and a study plan.',
+   'Less than a cup of coffee a week.', 49.00, 40, 5, 1, 1, 0, 1, 2),
+  ('pro', 'EduFlex Pro', 'For board-exam and heavy reviewers: no limits on questions or mock examinations.',
+   'For intensive review seasons.', 99.00, NULL, NULL, 1, 1, 0, 1, 3),
+  ('institutional', 'Institutional', 'EduFlex Pro for every student of a partner school, with group progress monitoring.',
+   'Priced per school through a partnership agreement.', 0.00, NULL, NULL, 1, 1, 1, 1, 4);
+
+-- ---------------------------------------------------------------------------
+-- APP SETTING  (ADDED 2026-12-03, not in Chapter III)
+--
+-- One row per switch the EduFlex team can flip from the admin dashboard. The
+-- only one so far is subscription_demo_mode: when 1, a learner can switch a
+-- paid plan on in a clearly labelled demonstration mode, with no payment taken
+-- or confirmed. See SCHEMA-NOTES.md 16.
+-- ---------------------------------------------------------------------------
+CREATE TABLE app_setting (
+  setting_key    VARCHAR(50)  NOT NULL,
+  setting_value  VARCHAR(255) NOT NULL DEFAULT '',
+  PRIMARY KEY (setting_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT INTO app_setting (setting_key, setting_value) VALUES ('subscription_demo_mode', '1');
+
+CREATE TABLE institution (
+  institution_id INT(11)      NOT NULL AUTO_INCREMENT,
+  name           VARCHAR(160) NOT NULL,
+  contact_name   VARCHAR(150) NOT NULL DEFAULT '',
+  contact_email  VARCHAR(255) NOT NULL DEFAULT '',
+  is_active      TINYINT(1)   NOT NULL DEFAULT 1,
+  created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (institution_id),
+  UNIQUE KEY uq_institution_name (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE institution_member (
+  user_id        INT(11)  NOT NULL,
+  institution_id INT(11)  NOT NULL,
+  joined_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id),
+  KEY idx_member_institution (institution_id),
+  CONSTRAINT fk_member_user FOREIGN KEY (user_id)
+    REFERENCES user (user_id) ON DELETE CASCADE,
+  CONSTRAINT fk_member_institution FOREIGN KEY (institution_id)
+    REFERENCES institution (institution_id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 
@@ -142,6 +224,10 @@ CREATE TABLE support_request (
   message      TEXT         NOT NULL,
   status       VARCHAR(20)  NOT NULL DEFAULT 'open',
   created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  -- Added 2026-12-03: the help desk bell dismissal. NULL = showing in the bell;
+  -- otherwise the newest reply_id (0 for none) when it was dismissed. A new
+  -- reply changes that id, so the request comes back. SCHEMA-NOTES.md section 12.
+  bell_dismissed_reply INT(11) NULL DEFAULT NULL,
   PRIMARY KEY (request_id),
   KEY idx_support_user (user_id),
   KEY idx_support_status (status),
@@ -282,6 +368,10 @@ CREATE TABLE activity_item (
   -- existing behaviour. See SCHEMA-NOTES.md 8.
   topic_progress_id INT(11)     NULL DEFAULT NULL,
   bloom_level       VARCHAR(20) NULL DEFAULT NULL,
+  -- ADDED 2026-12-03. Identification items only: a JSON list of other ways
+  -- to write the answer correctly, written by the model with the question.
+  -- NULL for multiple choice. See SCHEMA-NOTES.md 13.
+  accepted_answers  TEXT        NULL DEFAULT NULL,
   PRIMARY KEY (item_id),
   KEY idx_item_activity (activity_id),
   KEY idx_item_topic (topic_progress_id),
@@ -334,6 +424,24 @@ CREATE TABLE attempt_response (
     REFERENCES activity_attempt (attempt_id) ON DELETE CASCADE,
   CONSTRAINT fk_response_item FOREIGN KEY (item_id)
     REFERENCES activity_item (item_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+
+-- ---------------------------------------------------------------------------
+-- RESPONSE CHECK  (ADDED 2026-12-03, not in the Chapter III data dictionary)
+--
+-- How a typed (identification) answer was accepted or refused: exact, an
+-- accepted alternative, judged by the AI checker, or blank. One row per
+-- typed response, written when the paper is submitted, read only by the
+-- review screen. See SCHEMA-NOTES.md 14.
+-- ---------------------------------------------------------------------------
+CREATE TABLE response_check (
+  response_id  INT(11)      NOT NULL,
+  method       VARCHAR(10)  NOT NULL,
+  detail       VARCHAR(255)     NULL DEFAULT NULL,
+  PRIMARY KEY (response_id),
+  CONSTRAINT fk_check_response FOREIGN KEY (response_id)
+    REFERENCES attempt_response (response_id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 

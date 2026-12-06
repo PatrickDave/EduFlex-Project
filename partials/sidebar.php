@@ -64,6 +64,7 @@ if ($adminArea) {
         ['key' => 'admin_requests', 'label' => 'Manage Requests', 'href' => 'admin_requests.php'],
         ['key' => 'admin_feedback', 'label' => 'Manage Feedback', 'href' => 'admin_feedback.php'],
         ['key' => 'admin_users',    'label' => 'Manage User Accounts', 'href' => 'admin_users.php'],
+        ['key' => 'admin_plans',    'label' => 'Plans and Institutions', 'href' => 'admin_plans.php'],
     ];
     $footNav = [
         ['key' => 'admin_settings', 'label' => 'Settings', 'href' => 'admin_settings.php'],
@@ -149,6 +150,10 @@ function ef_nav_icon(string $key): string
                        . '<path d="M1.8 13.4a4.4 4.4 0 0 1 8.8 0"/>'
                        . '<path d="M10.4 3.2a2.4 2.4 0 0 1 0 4.4M12 9.6a4.4 4.4 0 0 1 2.2 3.8"/>',
 
+        // Three stacked tiers: the plans, Free to Institutional.
+        'admin_plans' => '<path d="M8 2.2 13.8 5 8 7.8 2.2 5Z"/>'
+                       . '<path d="m2.2 8 5.8 2.8L13.8 8"/><path d="m2.2 11 5.8 2.8 5.8-2.8"/>',
+
         // A person: back to what a participant sees.
         'learner'   => '<circle cx="8" cy="5.4" r="2.6"/>'
                      . '<path d="M3 13.6a5 5 0 0 1 10 0"/>',
@@ -209,6 +214,17 @@ function ef_nav_item(array $item, string $active): string
              admin sidebar is the clearest sign the two areas were never
              really separated. */ ?>
     <?php if (!$adminArea): ?>
+    <?php /* Plans and Pricing (3 December 2026), above New Practice Session as
+             asked. A plain link: opening the page changes nothing. */ ?>
+    <a class="ef-btn ef-btn-ghost ef-btn-block ef-btn-field ef-pricing-link<?= $active === 'pricing' ? ' is-active' : '' ?>"
+       href="pricing.php"<?= $active === 'pricing' ? ' aria-current="page"' : '' ?>>
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+           stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2.4 8.6V3.2a.8.8 0 0 1 .8-.8h5.4l5 5a.8.8 0 0 1 0 1.1l-4.3 4.3a.8.8 0 0 1-1.1 0Z"/>
+        <circle cx="5.6" cy="5.6" r="1"/>
+      </svg>
+      Plans and Pricing
+    </a>
     <form method="post" action="actions/practice_next.php" style="margin:0;">
       <?= csrf_field() ?>
       <button class="ef-btn ef-btn-primary ef-btn-block ef-btn-field" type="submit">

@@ -34,6 +34,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/support.php';
+require_once __DIR__ . '/subscription.php';
 
 /** Statuses an admin may move a request to, and what the move is called. */
 const ADMIN_STATUS_ACTIONS = [
@@ -41,6 +42,16 @@ const ADMIN_STATUS_ACTIONS = [
     'in_progress' => 'Start looking at it',
     'resolved'    => 'Mark resolved',
 ];
+
+/**
+ * The statuses the help desk shows as tiles and filter chips.
+ *
+ * 'closed' stays in SUPPORT_STATUSES so an old row still has a label, but the
+ * team decided on 2 December 2026 that a request ends at Resolved, so nothing
+ * on the admin side offers or counts it. A learner replying to a resolved
+ * request reopens it, which is the behaviour the team wants.
+ */
+const ADMIN_SHOWN_STATUSES = ['open', 'in_progress', 'resolved'];
 
 /**
  * Which request types are feedback rather than a call for help.
@@ -282,6 +293,115 @@ function admin_needs_reply_count(): int
 }
 
 /* -------------------------------------------------------------------------
+   The help desk bell
+
+   The team's bell lists the requests that need a reply. Dismissing one hides
+   it from the bell only: the request, its status and Manage Requests are all
+   untouched. support_request.bell_dismissed_reply stores the newest reply_id
+   (0 for none) at the moment of dismissal, and the bell hides the request only
+   while that is still its newest reply. A new message from the learner moves
+   the id and the request comes back by itself. SCHEMA-NOTES.md section 12.
+   ------------------------------------------------------------------------- */
+
+/**
+ * The ids of every dismissed request whose dismissal still holds, as keys,
+ * so the bell can test membership with isset().
+ *
+ * @return array<int,true>
+ */
+function admin_bell_dismissed_ids(): array
+{
+    try {
+        $rows = db()->query(
+            'SELECT sr.request_id, sr.bell_dismissed_reply,
+                    COALESCE((SELECT MAX(r.reply_id) FROM support_reply r
+                               WHERE r.request_id = sr.request_id), 0) AS last_reply
+               FROM support_request sr
+              WHERE sr.bell_dismissed_reply IS NOT NULL'
+        )->fetchAll();
+    } catch (Throwable $e) {
+        // Most likely the column is not there yet (migration not run). Show
+        // every waiting request rather than an empty bell that hides real work.
+        error_log('EduFlex admin_bell_dismissed_ids failed: ' . $e->getMessage());
+        return [];
+    }
+
+    $out = [];
+    foreach ($rows as $row) {
+        if ((int) $row['bell_dismissed_reply'] === (int) $row['last_reply']) {
+            $out[(int) $row['request_id']] = true;
+        }
+    }
+    return $out;
+}
+
+/**
+ * What the team's bell shows: requests needing a reply, minus dismissed ones.
+ *
+ * @return list<array<string,mixed>>
+ */
+function admin_bell_items(): array
+{
+    $dismissed = admin_bell_dismissed_ids();
+    $out = [];
+    foreach (admin_requests('', '', 500) as $row) {
+        if (admin_needs_reply($row) && !isset($dismissed[(int) $row['request_id']])) {
+            $out[] = $row;
+        }
+    }
+    return $out;
+}
+
+/**
+ * Hide one request from the bell until the learner writes again.
+ *
+ * Refuses a request that does not exist or is not in the bell, so the POST
+ * cannot be used to mark arbitrary rows.
+ */
+function admin_bell_dismiss(int $requestId): bool
+{
+    if ($requestId <= 0) {
+        return false;
+    }
+
+    $row = admin_request($requestId);
+    if ($row === null || !admin_needs_reply($row)
+        || isset(admin_bell_dismissed_ids()[$requestId])) {
+        return false;
+    }
+
+    try {
+        $stmt = db()->prepare(
+            'UPDATE support_request
+                SET bell_dismissed_reply = COALESCE((SELECT MAX(r.reply_id) FROM support_reply r
+                                                      WHERE r.request_id = ?), 0)
+              WHERE request_id = ?'
+        );
+        $stmt->execute([$requestId, $requestId]);
+        return $stmt->rowCount() > 0;
+    } catch (Throwable $e) {
+        error_log('EduFlex admin_bell_dismiss failed: ' . $e->getMessage());
+        return false;
+    }
+}
+
+/**
+ * Hide everything currently in the bell.
+ *
+ * @return int how many requests were dismissed
+ */
+function admin_bell_dismiss_all(): int
+{
+    $n = 0;
+    foreach (admin_bell_items() as $row) {
+        if (admin_bell_dismiss((int) $row['request_id'])) {
+            $n++;
+        }
+    }
+    return $n;
+}
+
+/* -------------------------------------------------------------------------
    The people
    ------------------------------------------------------------------------- */
 
@@ -415,6 +535,81 @@ function admin_set_status(int $requestId, string $status): array
  *
  * @return array{ok:bool, error:?string, status:string}
  */
+/**
+ * Approve a learner's plan request in one step.
+ *
+ * Sets the plan through subscription_assign(), then replies on the request
+ * and marks it resolved through admin_reply(). The reply is the learner's one
+ * notification, so subscription_assign() is told not to send its own.
+ *
+ * For Institutional, an institution is required: either one chosen from the
+ * list, or the school the learner named, added on the spot when $createSchool
+ * is set. A Premium approval keeps any institution the learner already has.
+ *
+ * Declining needs no function: the team replies and marks it resolved.
+ *
+ * @return array{ok:bool, error:?string}
+ */
+function admin_plan_request_approve(
+    int $adminId,
+    int $requestId,
+    string $plan,
+    ?string $expires,
+    ?int $institutionId,
+    bool $createSchool,
+    string $note
+): array {
+    $fail = static fn(string $m): array => ['ok' => false, 'error' => $m];
+
+    $request = admin_request($requestId);
+    if ($request === null || (string) $request['request_type'] !== PLAN_REQUEST_TYPE) {
+        return $fail('That is not a plan request.');
+    }
+    if (!in_array((string) $request['status'], ['open', 'in_progress'], true)) {
+        return $fail('That request has already been answered.');
+    }
+    $userId = (int) $request['user_id'];
+    $asked  = plan_request_parse((string) $request['message']);
+
+    if ($plan === 'institutional') {
+        if (($institutionId === null || $institutionId <= 0) && $createSchool) {
+            $name     = (string) ($asked['school'] ?? '');
+            $existing = institution_find_by_name($name);
+            if ($existing !== null) {
+                $institutionId = (int) $existing['institution_id'];
+            } else {
+                $made = institution_save(null, $name, '', '', true);
+                if (!$made['ok']) {
+                    return $fail((string) $made['error']);
+                }
+                $institutionId = (int) $made['institution_id'];
+            }
+        }
+    } else {
+        $institutionId = subscription_for($userId)['institution']['institution_id'] ?? null;
+    }
+
+    $assigned = subscription_assign($userId, $plan, 'active', $expires, $institutionId, false);
+    if (!$assigned['ok']) {
+        return $fail((string) $assigned['error']);
+    }
+
+    $sub   = subscription_for($userId);
+    $reply = 'Approved: you are now on the ' . $sub['label'] . ' plan'
+           . ($plan === 'institutional' && $sub['institution'] !== null ? ' through ' . $sub['institution']['name'] : '')
+           . ($sub['expires_at'] ? ' until ' . date('j F Y', strtotime((string) $sub['expires_at']) ?: time()) : '')
+           . '. Settings shows what it includes. Nothing was charged.'
+           . (trim($note) !== '' ? "\n\n" . trim($note) : '');
+
+    $replied = admin_reply($adminId, $requestId, $reply, true);
+    if (!$replied['ok']) {
+        // The plan is set, which is what matters; say why the reply did not go.
+        return $fail('The plan was set, but the reply could not be sent: ' . (string) $replied['error']);
+    }
+
+    return ['ok' => true, 'error' => null];
+}
+
 function admin_reply(int $adminId, int $requestId, string $message, bool $resolve = false): array
 {
     $request = admin_request($requestId);

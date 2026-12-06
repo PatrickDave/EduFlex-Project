@@ -10,6 +10,8 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/stats.php';
+require_once __DIR__ . '/../includes/subscription.php';
+require_once __DIR__ . '/../includes/analytics.php';
 auth_require_login();
 
 $user   = auth_user();
@@ -96,6 +98,35 @@ $weekMax   = max(1, max(array_column($week, 'value')));
           <div class="ef-alert ef-alert-error"><?= e((string) $flashError) ?></div>
         <?php endif; ?>
 
+        <?php
+        /* The learner's subscription, at a glance (3 December 2026): plan,
+           status, end date, and a warning when it is about to end or has
+           ended. Display only; the reminder NOTIFICATION is written at
+           sign-in by subscription_sign_in_upkeep(), never here (rule 8). */
+        $planNow = subscription_for($uid);
+        ?>
+        <div class="ef-plan-strip<?= $planNow['expiring'] || $planNow['lapsed'] ? ' is-warning' : '' ?>">
+          <span class="ef-plan-strip-label">Plan</span>
+          <strong><?= e($planNow['lapsed'] ? 'Free' : $planNow['label']) ?></strong>
+          <?php if ($planNow['activation'] === 'demo' && !$planNow['lapsed']): ?>
+            <span class="ef-band ef-band-developing">Demonstration</span>
+          <?php endif; ?>
+          <span class="ef-plan-strip-detail">
+            <?php if ($planNow['lapsed']): ?>
+              Your <?= e($planNow['label']) ?> plan ended on
+              <?= e(date('j M Y', strtotime((string) $planNow['expires_at']) ?: time())) ?>. Everything you did is kept.
+            <?php elseif ($planNow['expiring']): ?>
+              Ends <?= (int) $planNow['days_left'] === 0 ? 'today' : 'in ' . (int) $planNow['days_left'] . ' day' . ((int) $planNow['days_left'] === 1 ? '' : 's') ?>,
+              on <?= e(date('j M Y', strtotime((string) $planNow['expires_at']) ?: time())) ?>.
+            <?php elseif ($planNow['expires_at']): ?>
+              Active until <?= e(date('j M Y', strtotime((string) $planNow['expires_at']) ?: time())) ?>.
+            <?php else: ?>
+              Active<?= $planNow['started_at'] ? ' since ' . e(date('j M Y', strtotime((string) $planNow['started_at']) ?: time())) : '' ?>.
+            <?php endif; ?>
+          </span>
+          <a class="ef-plan-strip-link" href="pricing.php"><?= $planNow['effective'] === SUBSCRIPTION_DEFAULT_PLAN ? 'See plans' : 'Manage plan' ?></a>
+        </div>
+
         <div class="ef-page-head">
           <div>
             <h2>Welcome back, <span class="ef-greet-name"><?= e(auth_first_name()) ?></span>!</h2>
@@ -165,6 +196,54 @@ $weekMax   = max(1, max(array_column($week, 'value')));
                 </p>
               <?php endif; ?>
             </section>
+
+            <?php
+            /* The personalised study plan: a Premium and Institutional extra
+               (3 December 2026). The single recommendation above stays on
+               every plan; this adds the next few steps, each with the
+               assessment that suits that topic. analytics_study_plan(),
+               arithmetic only, no provider call on page load. */
+            ?>
+            <?php if ($empty === null): ?>
+              <?php $canPlan = plan_allows($uid, 'study_plan'); ?>
+              <section class="ef-card ef-card-lg">
+                <div class="ef-card-head">
+                  <div>
+                    <div class="ef-card-title">Your study plan</div>
+                    <div class="ef-card-sub">The next steps, weakest topic first, with the assessment that suits each</div>
+                  </div>
+                  <span class="ef-band ef-band-developing">Premium</span>
+                </div>
+                <?php if (!$canPlan): ?>
+                  <div class="ef-plan-locked">
+                    <p>
+                      Part of the Premium and Institutional plans. Your recommendation above is
+                      included on every plan; the study plan lays out the next three steps.
+                    </p>
+                    <p class="ef-list-meta">Granted by the EduFlex team at no charge. See <a href="settings.php">Settings</a>.</p>
+                  </div>
+                <?php else: ?>
+                  <?php foreach (analytics_study_plan($uid) as $n => $step): ?>
+                    <div class="ef-list-row ef-study-step">
+                      <span class="ef-list-ico"><?= $n + 1 ?></span>
+                      <div class="ef-list-main">
+                        <div class="ef-list-title"><?= e($step['action']) ?> &middot; <?= e($step['topic']) ?></div>
+                        <div class="ef-list-meta"><?= e($step['why']) ?></div>
+                      </div>
+                      <?php if ($step['kind'] === 'practice'): ?>
+                        <form method="post" action="actions/practice_next.php" style="margin:0;">
+                          <?= csrf_field() ?>
+                          <input type="hidden" name="topic_progress_id" value="<?= (int) $step['topic_progress_id'] ?>">
+                          <button class="ef-btn ef-btn-primary ef-btn-sm" type="submit">Start</button>
+                        </form>
+                      <?php else: ?>
+                        <a class="ef-btn ef-btn-ghost ef-btn-sm" href="practice.php">Open Practice</a>
+                      <?php endif; ?>
+                    </div>
+                  <?php endforeach; ?>
+                <?php endif; ?>
+              </section>
+            <?php endif; ?>
 
             <section class="ef-card ef-card-lg">
               <div class="ef-card-head">

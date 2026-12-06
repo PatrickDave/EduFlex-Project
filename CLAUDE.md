@@ -304,16 +304,20 @@ exploitable defect the hardening pass found.
 
 ## Test counts
 
-1578 PHP checks across eighteen suites, all passing, plus 173 browser checks:
+1883 PHP checks across nineteen suites, all passing, plus 290 browser checks:
 
 ```
-auth 112 | extract 44 | ai 96 | questions 73 | attempts 81 | chat 75
-notifications 77 | support 84 | settings 63 | security 97 | avatar 91
-rubric 69 | legal 76 | manuscript 75 | subscription 48 | exams 46
-verification 101 | admin 270
+auth 112 | extract 44 | ai 96 | questions 73 | attempts 100 | chat 75
+notifications 93 | support 84 | settings 63 | security 97 | avatar 91
+rubric 69 | legal 76 | manuscript 75 | subscription 184 | exams 46
+assessments 102 | verification 101 | admin 302
 runner_browser 54 | chat_browser 29 | video_browser 31 | password_browser 23
-modules_browser 36
+modules_browser 36 | assessments_browser 53 | plans_browser 64
 ```
+
+On this machine the site is served at `http://localhost/EduFlex-Project-main`,
+not `/eduflex-ui`, so set `$env:EDUFLEX_BASE` to that before a browser suite.
+Playwright was installed into Python 3.12 on 3 December 2026.
 
 5 of the 32 extraction checks need the PHP zip extension, because building a
 .docx fixture needs `ZipArchive`. Patrick enabled `extension=zip` on 14
@@ -342,6 +346,12 @@ be written into the manuscript:
 9. `user.is_admin`, for the help desk
 10. `trusted_browser` keyed on `(token_hash, user_id)` rather than the token
     alone, so one browser can be trusted for more than one account
+11. `support_request.bell_dismissed_reply`, for clearing the team's bell
+12. `activity_item.accepted_answers`, other correct ways to write an
+    identification answer
+13. the whole `response_check` table, how each typed answer was marked
+14. the `plan`, `institution` and `institution_member` tables, and
+    `institutional` as a third `subscription.plan_type`
 
 Unresolved: `topic_progress` is keyed on `(user_id, resource_id, topic_name)`, so
 one topic appearing in two uploads produces two separate mastery scores. The
@@ -383,6 +393,167 @@ Three design points worth keeping:
 - **Exam answers count toward mastery identically**, for every topic touched.
   `attempt_finish()` recalculates each of them through
   `attempt_topics_touched()`, rather than the single topic a practice set has.
+
+## Identification Practice and the full Mock Examination
+
+Built 3 December 2026 from the capstone panel's recommendations, in
+`includes/assessments.php`. The existing one-at-a-time multiple-choice practice
+is unchanged. Practice now shows three assessment cards.
+
+- **Identification Practice**: 20-30 typed answers, about five per topic.
+- **Mock Examination**: 50-100 questions, about ten per topic, 70% multiple
+  choice (A-D) and 30% identification. It replaced the 20-question exam in the
+  interface; `exam_start()` in `includes/exams.php` still exists for its tests
+  but nothing in the UI calls it. `actions/exam_start.php` now routes to the
+  new builder, kept at that URL for the no-script form and the module audit.
+- Both are taken as a **paper**: every question on one page, one Submit.
+  `assess_is_paper()` routes `practice_run.php` to the paper runner.
+
+Five design points, each a claim the study can defend:
+
+1. **A question bank per topic.** `bank_generate()` writes both formats in one
+   call from that topic's own passages (`bank_system_prompt()`, deliberately
+   separate from the quotable `questions_system_prompt()` the rubric measures).
+   Bank activities have `topic_progress_id` NULL and items carry their own, the
+   exam pattern, so `practice_start_topic()` can never pick a bank up.
+2. **One provider call per request.** `assess_prepare_step()` generates for at
+   most one topic and returns; the page loops on `actions/assessment_prepare.php`
+   with progress. A 100-question exam can never hit InfinityFree's 60 seconds.
+   Caps: 6 calls for identification, 14 for an exam, then it assembles what it
+   has, refusing below 10 / 20 questions rather than padding.
+3. **Shuffling cannot move the key.** Order is `sha256(attempt_id, item)`, so
+   nothing is stored, a resumed attempt keeps its order, a retake gets a new
+   one. The key is the option TEXT and marking compares text.
+4. **Typed answers are marked in PHP first** (`assess_normalize()`: case,
+   spacing, punctuation, leading the/a/an) against the key and
+   `accepted_answers`. Only what still fails goes to the AI checker, **one call
+   per submission**, and an answer longer than max(60, 3x key) is never sent
+   (that is the shape of a prompt injection). A verdict for an id that was not
+   sent is discarded. No local typo tolerance on purpose: absorption and
+   adsorption differ by one letter.
+5. **`response_check` records how each typed answer was marked** (exact,
+   accepted, ai with its reason, none), and the review shows it, so the panel
+   can see exactly which marks came from the AI. Mastery reads only
+   `is_correct`, same arithmetic as before; identification items are Bloom
+   Remember.
+
+**Two traps, both hit while building it:**
+
+- **SQLite compares `COALESCE(...) = ?` as text** when `execute([...])` binds
+  everything as strings, so a filter on an expression silently returned
+  nothing in the test suite while working on MySQL. `assess_bind_ints()` binds
+  integers as integers. Any new query filtering on an expression needs it.
+- **MySQL/MariaDB `rowCount()` on an UPDATE that changes no value is 0**, while
+  SQLite counts matched rows. The double-submit lock checked it, passed all 102
+  PHP checks, and refused every real Submit as "already finished". Only the
+  browser suite against MariaDB caught it. Lock with the UPDATE, then re-read
+  the row; never trust that rowCount.
+
+`tests/assessments_browser_test.py` is safe against a working install and
+spends **zero** quota even with a live key: `tests/assessments_fixture.php`
+stocks the bank, and it asserts no `ai_interaction` rows at the end. It sets
+`EDUFLEX_SHOTS` to save screenshots if you want them.
+
+## The business model: Free, Premium, Institutional
+
+Built 3 December 2026, the other half of the panel's revision.
+`includes/subscription.php` (plans, allowances, institutions, the team's
+controls), `includes/analytics.php` (Premium's extras), `app/admin_plans.php`
+(Plans and Institutions), and a Subscription card on `app/admin_user.php`.
+Schema: `plan`, `institution`, `institution_member`, SCHEMA-NOTES.md 15.
+
+**This reverses the 16 September decision** that premium was "designed and not
+offered". The panel recommended a business model and Patrick asked for it.
+`tests/subscription_test.php` was rewritten to the new rules rather than having
+its old assertions deleted quietly.
+
+Rules it keeps:
+
+1. **No payment of any kind.** Plans are granted by the team.
+   `subscription_cost_statement()` is still the one sentence about money, used
+   by Settings, the admin page and `terms.php`. The suite greps the screens for
+   checkout, card, GCash, PayPal and so on.
+2. **Nothing a participant had is taken from Free.** Free keeps every feature
+   that existed; its limits cover only NEW AI generation (10 sets a day) and
+   NEW mock examinations (1 a week, retakes free). Premium's extras, advanced
+   analytics on Growth Insights and the study plan on the dashboard, are new
+   cards. Both limits are editable, including to unlimited (blank).
+3. **Enforced where the money is spent.** `plan_check_generation()` runs inside
+   `questions_generate()` and `bank_generate()`, so no route can skip it;
+   `plan_check_mock_exam()` runs when a NEW exam is prepared, never on resume or
+   retake. `tools/rubric_run.php` calls `plan_enforcement(false)`.
+4. **No `plan` table, no enforcement.** An unmigrated install, and every SQLite
+   fixture, behaves exactly as before. That is also why the other suites did not
+   need touching.
+5. **What a plan "includes" is computed** by `plan_features()` from the same
+   settings that are enforced, so the description cannot drift.
+6. **Windows are measured on the database's clock** (`plan_db_now()`), because
+   `generated_at` is a column default. On this laptop PHP and MySQL are 7 hours
+   apart, which showed up as "Practice time -25200s" when a fixture mixed them.
+
+**How a learner subscribes: a plan request.** No payment, so no purchase
+step. Settings has "Request a plan" (Premium, or Institutional with the
+school's name). `plan_request_create()` files it in the support queue as type
+`plan_request`, so the team bell, Manage Requests and the learner's Support
+page all show it with no new screen. The conversation page shows an Approve
+card; `admin_plan_request_approve()` sets the plan, replies and resolves in one
+step, and can add the named school as an institution on the spot. Declining
+is an ordinary reply marked resolved. One pending request per learner.
+
+- The requested plan travels in the message's first lines
+  (`Requested plan: premium`, `School: ...`), read only by
+  `plan_request_parse()`; no new column. The first match wins, so a note
+  cannot forge it.
+- `subscription_assign()` takes `$notify = false` from the approval, because
+  the reply already notifies: one event, one notification.
+- `SUPPORT_FORM_HIDDEN_TYPES` keeps `plan_request` out of the general Support
+  form's dropdown.
+- The suite's no-purchase grep caught a comment saying "there is no checkout".
+  Reword such comments; do not weaken the grep.
+
+**Plans and Pricing (3 December 2026, finished 6 December).** Free PHP 0,
+Student Premium PHP 49 (recommended), EduFlex Pro PHP 99, Institutional per
+school. `app/pricing.php`, opened from the sidebar button above New Practice
+Session; a plan strip at the top of the dashboard. SCHEMA-NOTES.md 16.
+
+- **No payment is collected or confirmed, and nothing may say otherwise.**
+  The prices are the planned pricing. With `subscription_demo_mode()` on (the
+  `app_setting` switch, on by default, toggled on Plans and Institutions) a
+  learner can switch Student Premium or Pro on for 30 days, and the banner, the
+  confirm prompt, the flash and the notification all say no payment was taken
+  or confirmed. Off, the same buttons file a plan request. The suite greps for
+  "payment successful", "receipt" and similar; keep it that way.
+- Downgrading to Free is always allowed and immediate. Institutional is never
+  self-service. A learner in a school keeps it whatever plan they pick.
+- `subscription.activation` records team / demo / self, so the screens can
+  label a demo activation as one.
+- **Expiry needs no cron job.** `subscription_for()` drops access to Free the
+  moment `expires_at` passes. `subscription_sign_in_upkeep()`, called from
+  `auth_complete_login()` inside a try/catch, marks the row expired and
+  notifies once, and sends one reminder within 3 days of the end, deduplicated
+  by the end date in the title. Never from a page render (rule 8).
+- The migration only re-describes a plan whose `updated_at` is NULL. On this
+  machine Free, Premium and Institutional had all been saved from the admin
+  screen on 3 December with unchanged default text, so the new pricing was
+  applied to them by a one-off check that their text still matched the old
+  defaults word for word.
+
+**Before the defense:** every account is on Free, so the demo learner is
+limited to 10 new sets a day and 1 new exam a week. Sign in as the team and put
+the demo account on Premium (Manage User Accounts, the account, Subscription),
+or raise Free's limits under Plans and Institutions.
+
+`tests/plans_browser_test.py` walks both sides. It registers a throwaway
+learner and team account (`plansaudit_`), grants team access with
+`tools/make_admin.php` (never signs in as `eduflex54@gmail.com`), snapshots the
+plan table and restores it in a `finally`, and deletes everything it made.
+
+**A sed accident worth remembering:** GNU sed reads `\'` as "end of buffer",
+so an over-escaped `s/...\'\'\'$/.../` matched every line `      </div>` and
+appended `'''` to twelve of them, closing page strings early. The build failed
+before writing anything, and the terminators were restored by comparing counts
+against `git show HEAD:build_pages.py`. Use the Edit tool on build_pages.py,
+never sed with quotes in it.
 
 ## The explainer video
 

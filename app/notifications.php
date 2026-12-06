@@ -90,15 +90,27 @@ $err    = flash_get('notifications_error');
             <h2>Notifications</h2>
             <p>What EduFlex has done with your material, and what it suggests next</p>
           </div>
-          <?php if ($totals['unread'] > 0): ?>
-            <form method="post" action="actions/notifications_read.php" style="margin:0;">
-              <?= csrf_field() ?>
-              <input type="hidden" name="scope" value="all">
-              <input type="hidden" name="filter" value="<?= e($filter) ?>">
-              <button class="ef-btn ef-btn-ghost ef-btn-sm" type="submit">
-                Mark all read
-              </button>
-            </form>
+          <?php if ($totals['total'] > 0): ?>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <?php if ($totals['unread'] > 0): ?>
+                <form method="post" action="actions/notifications_read.php" style="margin:0;">
+                  <?= csrf_field() ?>
+                  <input type="hidden" name="scope" value="all">
+                  <input type="hidden" name="filter" value="<?= e($filter) ?>">
+                  <button class="ef-btn ef-btn-ghost ef-btn-sm" type="submit">
+                    Mark all read
+                  </button>
+                </form>
+              <?php endif; ?>
+              <form method="post" action="actions/notifications_delete.php" style="margin:0;"
+                    data-confirm="<?= e('Delete all ' . notifications_plural($totals['total'], 'notification') . ', read and unread? This cannot be undone.') ?>">
+                <?= csrf_field() ?>
+                <input type="hidden" name="scope" value="all">
+                <button class="ef-btn ef-btn-danger ef-btn-sm" type="submit">
+                  Delete all
+                </button>
+              </form>
+            </div>
           <?php endif; ?>
         </div>
 
@@ -165,17 +177,30 @@ $err    = flash_get('notifications_error');
                       <div class="ef-notif-body"><?= e((string) $n['message']) ?></div>
                     </div>
 
-                    <?php if ($unread): ?>
-                      <form method="post" action="actions/notifications_read.php" style="margin:0;">
+                    <div style="display:flex;gap:6px;flex-shrink:0;">
+                      <?php if ($unread): ?>
+                        <form method="post" action="actions/notifications_read.php" style="margin:0;">
+                          <?= csrf_field() ?>
+                          <input type="hidden" name="notification_id"
+                                 value="<?= (int) $n['notification_id'] ?>">
+                          <input type="hidden" name="filter" value="<?= e($filter) ?>">
+                          <button class="ef-btn ef-btn-ghost ef-btn-sm" type="submit">
+                            Mark read
+                          </button>
+                        </form>
+                      <?php endif; ?>
+                      <form method="post" action="actions/notifications_delete.php" style="margin:0;"
+                            data-confirm="Delete this notification? This cannot be undone.">
                         <?= csrf_field() ?>
                         <input type="hidden" name="notification_id"
                                value="<?= (int) $n['notification_id'] ?>">
                         <input type="hidden" name="filter" value="<?= e($filter) ?>">
-                        <button class="ef-btn ef-btn-ghost ef-btn-sm" type="submit">
-                          Mark read
+                        <button class="ef-btn ef-btn-danger ef-btn-sm" type="submit"
+                                aria-label="Delete notification: <?= e((string) $n['title']) ?>">
+                          Delete
                         </button>
                       </form>
-                    <?php endif; ?>
+                    </div>
                   </div>
                 <?php endforeach; ?>
 

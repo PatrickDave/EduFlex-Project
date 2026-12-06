@@ -348,6 +348,17 @@ function auth_complete_login(array $user): void
        cron job, which this project does not have. */
     login_throttle_clear($email, $ip);
     login_throttle_prune();
+
+    /* Subscription upkeep at sign-in (3 December 2026): a plan past its end
+       date is marked expired, and one ending within a few days gets a single
+       reminder. Done here because a sign-in is an event, and a notification
+       must never be written by a page render (rule 8). Never throws; a
+       subscription problem must not stop anybody signing in. */
+    try {
+        subscription_sign_in_upkeep((int) $user['user_id']);
+    } catch (Throwable $e) {
+        error_log('EduFlex subscription upkeep failed: ' . $e->getMessage());
+    }
 }
 
 function auth_logout(): void

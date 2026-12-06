@@ -332,8 +332,10 @@ function attempt_finish(int $attemptId, int $userId): array
     }
 
     // Refreshing the recommendation is not part of scoring, so a failure here
-    // must not undo a recorded result.
-    if ($attempt['topic_progress_id'] !== null) {
+    // must not undo a recorded result. Any attempt that produced evidence
+    // refreshes it, including an examination or identification paper, which
+    // belong to no single topic but move several.
+    if ($attempt['topic_progress_id'] !== null || $touched !== []) {
         recommendation_refresh($userId);
     }
 
@@ -672,6 +674,120 @@ function attempt_review(int $attemptId, int $userId): array
         ];
     }
     return $out;
+}
+
+/* -------------------------------------------------------------------------
+   Score history for one set
+
+   Added 3 December 2026. Every attempt has always been its own row in
+   activity_attempt, so nothing was ever overwritten; this reads them back so a
+   learner sees how they did before deciding to retake, and whether they are
+   improving. Opening a set shows this; it never starts an attempt by itself.
+   ------------------------------------------------------------------------- */
+
+/** A change of less than half a point reads as "no change", not as noise. */
+const ATTEMPT_TREND_THRESHOLD = 0.5;
+
+/** 'improved', 'declined' or 'same' for a change in score. */
+function attempt_trend(?float $delta): string
+{
+    if ($delta === null) {
+        return 'first';
+    }
+    if ($delta >= ATTEMPT_TREND_THRESHOLD) {
+        return 'improved';
+    }
+    if ($delta <= -ATTEMPT_TREND_THRESHOLD) {
+        return 'declined';
+    }
+    return 'same';
+}
+
+/** "+12.5 points", "-4 points", "no change", for the screen. */
+function attempt_trend_label(?float $delta): string
+{
+    $trend = attempt_trend($delta);
+    if ($trend === 'first') {
+        return 'First attempt';
+    }
+    if ($trend === 'same') {
+        return 'No change';
+    }
+    $points = rtrim(rtrim(number_format(abs((float) $delta), 1), '0'), '.');
+    return ($delta > 0 ? '+' : '-') . $points . ' point' . ($points === '1' ? '' : 's');
+}
+
+/**
+ * One activity and every attempt this learner has made on it.
+ *
+ * Completed attempts come oldest first, each with how many it got right and
+ * its change from the attempt before. An unfinished attempt is returned
+ * separately, so the screen can offer to continue it.
+ *
+ * Null when the activity is not this learner's. Ownership is checked in SQL
+ * through learning_resource, like every learner-scoped query.
+ *
+ * @return array{activity:array<string,mixed>, completed:list<array<string,mixed>>,
+ *               open:?array<string,mixed>, latest:?array<string,mixed>,
+ *               previous:?array<string,mixed>, best:?float}|null
+ */
+function attempt_history(int $activityId, int $userId): ?array
+{
+    $stmt = db()->prepare(
+        'SELECT la.activity_id, la.title, la.activity_type, la.bloom_level, la.difficulty_level,
+                la.generated_at, la.topic_progress_id, tp.topic_name,
+                (SELECT COUNT(*) FROM activity_item ai WHERE ai.activity_id = la.activity_id) AS item_count
+           FROM learning_activity la
+           JOIN learning_resource lr ON lr.resource_id = la.resource_id
+      LEFT JOIN topic_progress tp    ON tp.topic_progress_id = la.topic_progress_id
+          WHERE la.activity_id = ? AND lr.user_id = ?
+          LIMIT 1'
+    );
+    $stmt->execute([$activityId, $userId]);
+    $activity = $stmt->fetch();
+    if (!$activity) {
+        return null;
+    }
+
+    $stmt = db()->prepare(
+        'SELECT aa.attempt_id, aa.score, aa.total_items, aa.started_at, aa.completed_at,
+                (SELECT COUNT(*) FROM attempt_response ar WHERE ar.attempt_id = aa.attempt_id) AS answered,
+                (SELECT COALESCE(SUM(ar.is_correct), 0) FROM attempt_response ar
+                  WHERE ar.attempt_id = aa.attempt_id) AS correct
+           FROM activity_attempt aa
+          WHERE aa.activity_id = ? AND aa.user_id = ?
+       ORDER BY aa.attempt_id ASC'
+    );
+    $stmt->execute([$activityId, $userId]);
+
+    $completed = [];
+    $open      = null;
+    $previous  = null;
+    foreach ($stmt->fetchAll() as $row) {
+        $row['answered']    = (int) $row['answered'];
+        $row['correct']     = (int) $row['correct'];
+        $row['total_items'] = (int) $row['total_items'];
+        if ($row['completed_at'] === null) {
+            $open = $row;   // attempt_start() resumes the newest, so keep the last
+            continue;
+        }
+        $row['score'] = (float) $row['score'];
+        $row['delta'] = $previous === null ? null : round($row['score'] - $previous, 2);
+        $row['trend'] = attempt_trend($row['delta']);
+        $row['number'] = count($completed) + 1;
+        $previous = $row['score'];
+        $completed[] = $row;
+    }
+
+    $n = count($completed);
+    return [
+        'activity'  => $activity,
+        'completed' => $completed,
+        'open'      => $open,
+        'latest'    => $n > 0 ? $completed[$n - 1] : null,
+        'previous'  => $n > 1 ? $completed[$n - 2] : null,
+        'best'      => $n > 0 ? max(array_column($completed, 'score')) : null,
+    ];
 }
 
 /* -------------------------------------------------------------------------

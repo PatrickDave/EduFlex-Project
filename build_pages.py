@@ -133,6 +133,35 @@ $weekMax   = max(1, max(array_column($week, 'value')));
           <div class="ef-alert ef-alert-error"><?= e((string) $flashError) ?></div>
         <?php endif; ?>
 
+        <?php
+        /* The learner's subscription, at a glance (3 December 2026): plan,
+           status, end date, and a warning when it is about to end or has
+           ended. Display only; the reminder NOTIFICATION is written at
+           sign-in by subscription_sign_in_upkeep(), never here (rule 8). */
+        $planNow = subscription_for($uid);
+        ?>
+        <div class="ef-plan-strip<?= $planNow['expiring'] || $planNow['lapsed'] ? ' is-warning' : '' ?>">
+          <span class="ef-plan-strip-label">Plan</span>
+          <strong><?= e($planNow['lapsed'] ? 'Free' : $planNow['label']) ?></strong>
+          <?php if ($planNow['activation'] === 'demo' && !$planNow['lapsed']): ?>
+            <span class="ef-band ef-band-developing">Demonstration</span>
+          <?php endif; ?>
+          <span class="ef-plan-strip-detail">
+            <?php if ($planNow['lapsed']): ?>
+              Your <?= e($planNow['label']) ?> plan ended on
+              <?= e(date('j M Y', strtotime((string) $planNow['expires_at']) ?: time())) ?>. Everything you did is kept.
+            <?php elseif ($planNow['expiring']): ?>
+              Ends <?= (int) $planNow['days_left'] === 0 ? 'today' : 'in ' . (int) $planNow['days_left'] . ' day' . ((int) $planNow['days_left'] === 1 ? '' : 's') ?>,
+              on <?= e(date('j M Y', strtotime((string) $planNow['expires_at']) ?: time())) ?>.
+            <?php elseif ($planNow['expires_at']): ?>
+              Active until <?= e(date('j M Y', strtotime((string) $planNow['expires_at']) ?: time())) ?>.
+            <?php else: ?>
+              Active<?= $planNow['started_at'] ? ' since ' . e(date('j M Y', strtotime((string) $planNow['started_at']) ?: time())) : '' ?>.
+            <?php endif; ?>
+          </span>
+          <a class="ef-plan-strip-link" href="pricing.php"><?= $planNow['effective'] === SUBSCRIPTION_DEFAULT_PLAN ? 'See plans' : 'Manage plan' ?></a>
+        </div>
+
         <div class="ef-page-head">
           <div>
             <h2>Welcome back, <span class="ef-greet-name"><?= e(auth_first_name()) ?></span>!</h2>
@@ -202,6 +231,54 @@ $weekMax   = max(1, max(array_column($week, 'value')));
                 </p>
               <?php endif; ?>
             </section>
+
+            <?php
+            /* The personalised study plan: a Premium and Institutional extra
+               (3 December 2026). The single recommendation above stays on
+               every plan; this adds the next few steps, each with the
+               assessment that suits that topic. analytics_study_plan(),
+               arithmetic only, no provider call on page load. */
+            ?>
+            <?php if ($empty === null): ?>
+              <?php $canPlan = plan_allows($uid, 'study_plan'); ?>
+              <section class="ef-card ef-card-lg">
+                <div class="ef-card-head">
+                  <div>
+                    <div class="ef-card-title">Your study plan</div>
+                    <div class="ef-card-sub">The next steps, weakest topic first, with the assessment that suits each</div>
+                  </div>
+                  <span class="ef-band ef-band-developing">Premium</span>
+                </div>
+                <?php if (!$canPlan): ?>
+                  <div class="ef-plan-locked">
+                    <p>
+                      Part of the Premium and Institutional plans. Your recommendation above is
+                      included on every plan; the study plan lays out the next three steps.
+                    </p>
+                    <p class="ef-list-meta">Granted by the EduFlex team at no charge. See <a href="settings.php">Settings</a>.</p>
+                  </div>
+                <?php else: ?>
+                  <?php foreach (analytics_study_plan($uid) as $n => $step): ?>
+                    <div class="ef-list-row ef-study-step">
+                      <span class="ef-list-ico"><?= $n + 1 ?></span>
+                      <div class="ef-list-main">
+                        <div class="ef-list-title"><?= e($step['action']) ?> &middot; <?= e($step['topic']) ?></div>
+                        <div class="ef-list-meta"><?= e($step['why']) ?></div>
+                      </div>
+                      <?php if ($step['kind'] === 'practice'): ?>
+                        <form method="post" action="actions/practice_next.php" style="margin:0;">
+                          <?= csrf_field() ?>
+                          <input type="hidden" name="topic_progress_id" value="<?= (int) $step['topic_progress_id'] ?>">
+                          <button class="ef-btn ef-btn-primary ef-btn-sm" type="submit">Start</button>
+                        </form>
+                      <?php else: ?>
+                        <a class="ef-btn ef-btn-ghost ef-btn-sm" href="practice.php">Open Practice</a>
+                      <?php endif; ?>
+                    </div>
+                  <?php endforeach; ?>
+                <?php endif; ?>
+              </section>
+            <?php endif; ?>
 
             <section class="ef-card ef-card-lg">
               <div class="ef-card-head">
@@ -827,7 +904,41 @@ $reco       = stats_recommendation($uid);
 $flashError = flash_get('error');
 $flashOk    = flash_get('practice_ok');
 $examReady  = exam_is_available($uid);
-$pastExams  = exam_list($uid, 5);
+/* The two paper assessments added 3 December 2026 (includes/assessments.php).
+   Read here, on render, and only read: nothing on this page calls a provider
+   until the learner presses Start. */
+$assessMaterials = assess_materials($uid);
+/* What is left of the plan's allowances (includes/subscription.php). Null
+   lines are unlimited, or limits not in force, and are not shown. */
+$allowance = plan_allowance_lines($uid);
+$assessKinds = [
+    ASSESS_KIND_IDENTIFICATION => [
+        'title'  => 'Identification Practice',
+        'size'   => IDENT_MIN . '&ndash;' . IDENT_MAX . ' questions',
+        'blurb'  => 'Type each answer yourself, with no options to choose from. Capitals, spacing '
+                  . 'and small wording differences are forgiven, and you see every answer with '
+                  . 'its explanation when you submit.',
+        'action' => 'actions/assessment_start.php',
+        'button' => 'Start identification practice',
+        'allow'  => $allowance['generations'],
+        'ready'  => $assessMaterials !== [],
+        'open'   => assess_open_attempt($uid, ASSESS_KIND_IDENTIFICATION),
+        'past'   => assess_list($uid, ASSESS_KIND_IDENTIFICATION, 3),
+    ],
+    ASSESS_KIND_EXAM => [
+        'title'  => 'Mock Examination',
+        'size'   => EXAMX_MIN . '&ndash;' . EXAMX_MAX . ' questions',
+        'blurb'  => 'A full paper across your topics: multiple choice (A to D) and identification '
+                  . 'together, in a new order every attempt. Answer in any order, then press '
+                  . 'Submit Examination for your score and a topic-by-topic summary.',
+        'action' => 'actions/exam_start.php',
+        'button' => 'Start mock examination',
+        'allow'  => $allowance['mock_exams'],
+        'ready'  => $examReady,
+        'open'   => assess_open_attempt($uid, ASSESS_KIND_EXAM),
+        'past'   => assess_list($uid, ASSESS_KIND_EXAM, 3),
+    ],
+];
 ?>
       <div class="ef-content">
 
@@ -846,32 +957,109 @@ $pastExams  = exam_list($uid, 5);
         <?php endif; ?>
 
         <?php
-        /* Learning Activity and Assessment 2: Generate Mock Examinations.
-           Offered only when exam_is_available() says there are enough topics,
-           so the button is never shown to somebody it would refuse. */
+        /* The three assessment experiences, side by side. Multiple-choice
+           practice is the existing one-at-a-time runner further down. The two
+           paper assessments each prepare step by step through
+           actions/assessment_prepare.php (one provider call per step, with
+           progress shown), and fall back to a plain form POST with no script.
+           A card is only offered when it would not refuse the learner. */
         ?>
-        <?php if ($examReady): ?>
-          <section class="ef-card ef-card-lg ef-exam-cta">
-            <div class="ef-exam-cta-main">
-              <div class="ef-card-title" style="margin-bottom:6px;">Mock examination</div>
-              <p class="ef-second" style="font-size:12.5px;line-height:1.6;margin:0;">
-                <?= (int) EXAM_QUESTION_COUNT ?> questions drawn across your weakest topics,
-                the way an exam covers a whole course rather than one lesson. EduFlex uses
-                questions you have not answered yet and only generates what it cannot fill,
-                so this is usually instant and free.
+        <?php if ($stage['processed'] > 0): ?>
+          <div class="ef-assess-grid">
+            <section class="ef-card ef-card-lg ef-assess-card">
+              <span class="ef-eyebrow">Assessment 1</span>
+              <div class="ef-card-title">Multiple-Choice Practice</div>
+              <div class="ef-assess-size"><?= (int) QUESTIONS_PER_SET ?> questions per set</div>
+              <p class="ef-second ef-assess-blurb">
+                One topic at a time, four options, and feedback after every answer. The Bloom
+                level rises as you improve. Choose a topic under <strong>Generate a set</strong>.
               </p>
-              <?php if ($pastExams): ?>
-                <p class="ef-list-meta" style="margin-top:8px;">
-                  You have taken <?= count($pastExams) ?>
-                  <?= count($pastExams) === 1 ? 'examination' : 'examinations' ?> so far.
-                </p>
+              <?php if ($allowance['generations'] !== null): ?>
+                <p class="ef-assess-allow"><?= e($allowance['generations']) ?></p>
               <?php endif; ?>
-            </div>
-            <form method="post" action="actions/exam_start.php" style="margin:0;">
-              <?= csrf_field() ?>
-              <button class="ef-btn ef-btn-primary" type="submit">Start a mock examination</button>
-            </form>
-          </section>
+              <a class="ef-btn ef-btn-ghost ef-btn-block" href="#generate">Choose a topic</a>
+            </section>
+
+            <?php $n = 1; foreach ($assessKinds as $kind => $k): $n++; ?>
+              <section class="ef-card ef-card-lg ef-assess-card" data-assess-card="<?= e($kind) ?>">
+                <span class="ef-eyebrow">Assessment <?= $n ?></span>
+                <div class="ef-card-title"><?= e($k['title']) ?></div>
+                <div class="ef-assess-size"><?= $k['size'] ?></div>
+                <p class="ef-second ef-assess-blurb"><?= e($k['blurb']) ?></p>
+                <?php if ($k['allow'] !== null): ?>
+                  <p class="ef-assess-allow"><?= e($k['allow']) ?></p>
+                <?php endif; ?>
+
+                <?php if (!$k['ready']): ?>
+                  <p class="ef-note">
+                    <?= $kind === ASSESS_KIND_EXAM
+                        ? 'Needs at least two detected topics. Run Find topics on a material in the companion.'
+                        : 'Needs detected topics. Run Find topics on a material in the companion.' ?>
+                  </p>
+                <?php else: ?>
+                  <?php if ($k['open'] !== null): ?>
+                    <a class="ef-btn ef-btn-primary ef-btn-block" style="margin-bottom:8px;"
+                       href="practice_run.php?attempt=<?= (int) $k['open'] ?>">Continue where you left off</a>
+                  <?php endif; ?>
+                  <form method="post" action="<?= e($k['action']) ?>" class="ef-assess-form"
+                        data-assess-form="<?= e($kind) ?>" data-no-loading>
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="kind" value="<?= e($kind) ?>">
+                    <?php if ($k['open'] !== null): ?>
+                      <input type="hidden" name="fresh" value="1">
+                    <?php endif; ?>
+                    <label class="ef-label" for="assess-material-<?= e($kind) ?>">Material</label>
+                    <select class="ef-input" name="resource_id" id="assess-material-<?= e($kind) ?>">
+                      <option value="0">All materials</option>
+                      <?php foreach ($assessMaterials as $m): ?>
+                        <option value="<?= (int) $m['resource_id'] ?>">
+                          <?= e($m['title']) ?> (<?= (int) $m['topics'] ?> topic<?= $m['topics'] === 1 ? '' : 's' ?>)
+                        </option>
+                      <?php endforeach; ?>
+                    </select>
+                    <button class="ef-btn <?= $k['open'] !== null ? 'ef-btn-ghost' : 'ef-btn-primary' ?> ef-btn-block"
+                            type="submit" style="margin-top:10px;">
+                      <?= $k['open'] !== null ? 'Start a new one' : e($k['button']) ?>
+                    </button>
+                    <div class="ef-assess-progress" role="status" aria-live="polite" hidden></div>
+                  </form>
+                <?php endif; ?>
+
+                <?php if ($k['past']): ?>
+                  <div class="ef-assess-past">
+                    <?php foreach ($k['past'] as $p): ?>
+                      <div class="ef-assess-past-row">
+                        <span class="ef-assess-past-main">
+                          <?= (int) $p['items'] ?> questions
+                          &middot; <?= e(date('j M', strtotime((string) $p['generated_at']) ?: time())) ?>
+                        </span>
+                        <?php if ($p['last_score'] !== null): ?>
+                          <?php $tone = (float) $p['last_score'] >= MASTERY_MASTERED_AT ? 'mastered'
+                                      : ((float) $p['last_score'] >= MASTERY_DEVELOPING_AT ? 'developing' : 'weak'); ?>
+                          <span class="ef-band ef-band-<?= $tone ?>"><?= round((float) $p['last_score']) ?>%</span>
+                        <?php elseif ((int) $p['in_progress'] > 0): ?>
+                          <span class="ef-band ef-band-none">In progress</span>
+                        <?php endif; ?>
+                        <?php if ($p['last_attempt'] !== null): ?>
+                          <a class="ef-assess-link" href="practice_run.php?attempt=<?= (int) $p['last_attempt'] ?>">
+                            <?= (int) $p['in_progress'] > 0 ? 'Open' : 'Review' ?>
+                          </a>
+                        <?php endif; ?>
+                        <?php if ($p['last_score'] !== null && (int) $p['in_progress'] === 0): ?>
+                          <form method="post" action="actions/attempt_start.php" style="margin:0;">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="activity_id" value="<?= (int) $p['activity_id'] ?>">
+                            <button class="ef-assess-link" type="submit"
+                                    title="Same questions, new order">Retake</button>
+                          </form>
+                        <?php endif; ?>
+                      </div>
+                    <?php endforeach; ?>
+                  </div>
+                <?php endif; ?>
+              </section>
+            <?php endforeach; ?>
+          </div>
         <?php endif; ?>
 
         <?php if ($stage['processed'] === 0): ?>
@@ -901,7 +1089,7 @@ $pastExams  = exam_list($uid, 5);
         <div class="ef-row">
           <div class="ef-col ef-stack">
 
-            <section class="ef-card ef-card-lg">
+            <section class="ef-card ef-card-lg" id="generate">
               <div class="ef-card-head">
                 <div>
                   <div class="ef-card-title">Generate a set</div>
@@ -955,28 +1143,50 @@ $pastExams  = exam_list($uid, 5);
                   </p>
                 <?php endif; ?>
 
+                <?php
+                /* Score history (3 December 2026). Each set shows its latest
+                   finished score and the change since the attempt before, or
+                   "Not Attempted Yet". Opening a set goes to its history page,
+                   practice_set.php, and NEVER starts an attempt by itself: the
+                   learner sees how they did, then chooses to retake. */
+                ?>
                 <?php foreach ($activities as $a): ?>
-                  <div class="ef-list-row">
+                  <?php
+                    $last  = $a['last_score'] !== null ? (float) $a['last_score'] : null;
+                    $prev  = $a['prev_score'] !== null ? (float) $a['prev_score'] : null;
+                    $delta = $last !== null && $prev !== null ? round($last - $prev, 2) : null;
+                    $trend = attempt_trend($delta);
+                    $tone  = $last === null ? 'none' : ($last >= MASTERY_MASTERED_AT ? 'mastered'
+                           : ($last >= MASTERY_DEVELOPING_AT ? 'developing' : 'weak'));
+                  ?>
+                  <div class="ef-list-row ef-set-row">
                     <span class="ef-list-ico"><?= (int) $a['item_count'] ?></span>
                     <div class="ef-list-main">
                       <div class="ef-list-title"><?= e((string) $a['title']) ?></div>
                       <div class="ef-list-meta">
                         <?= (int) $a['item_count'] ?> questions
-                        &middot; <?= e((string) $a['difficulty_level']) ?>
-                        <?php if ((int) $a['attempts'] > 0): ?>
-                          &middot; attempted <?= (int) $a['attempts'] ?>&times;
+                        &middot; <?= e((string) $a['bloom_level']) ?>
+                        <?php if ($last !== null): ?>
+                          &middot; last taken <?= e(date('j M Y', strtotime((string) $a['last_completed']) ?: time())) ?>
+                        <?php endif; ?>
+                        <?php if ((int) $a['in_progress'] > 0): ?>
+                          &middot; <strong>in progress</strong>
                         <?php endif; ?>
                       </div>
                     </div>
-                    <span class="ef-bloom"><?= e((string) $a['bloom_level']) ?></span>
-                    <form method="post" action="actions/attempt_start.php" style="margin:0;">
-                      <?= csrf_field() ?>
-                      <input type="hidden" name="activity_id" value="<?= (int) $a['activity_id'] ?>">
-                      <button class="ef-btn <?= (int) $a['attempts'] > 0 ? 'ef-btn-ghost' : 'ef-btn-primary' ?> ef-btn-sm"
-                              type="submit">
-                        <?= (int) $a['attempts'] > 0 ? 'Retry' : 'Start' ?>
-                      </button>
-                    </form>
+                    <div class="ef-set-score">
+                      <?php if ($last === null): ?>
+                        <span class="ef-band ef-band-none">Not Attempted Yet</span>
+                      <?php else: ?>
+                        <span class="ef-band ef-band-<?= e($tone) ?>"><?= round($last) ?>%</span>
+                        <?php if ($delta !== null): ?>
+                          <span class="ef-trend ef-trend-<?= e($trend) ?>"><?= e(attempt_trend_label($delta)) ?></span>
+                        <?php endif; ?>
+                      <?php endif; ?>
+                    </div>
+                    <a class="ef-btn ef-btn-ghost ef-btn-sm" href="practice_set.php?activity=<?= (int) $a['activity_id'] ?>">
+                      <?= $last === null && (int) $a['in_progress'] === 0 ? 'Open' : 'Scores' ?>
+                    </a>
                   </div>
                 <?php endforeach; ?>
               </div>
@@ -1052,13 +1262,87 @@ $pastExams  = exam_list($uid, 5);
       document.addEventListener('DOMContentLoaded', function () {
         var CSRF = <?= json_encode(csrf_token()) ?>;
 
+        /* Identification Practice and Mock Examination: prepare one step at a
+           time. Each request makes at most one provider call and says what it
+           did, so a 100-question examination shows progress instead of a
+           frozen button, and no request is long enough to hit a host's time
+           limit. With no script the form posts normally and the server does
+           every step at once. */
+        $(document).on('submit', 'form[data-assess-form]', function (e) {
+          e.preventDefault();
+          var $form = $(this);
+          var $btn  = $form.find('button[type="submit"]');
+          var $log  = $form.find('.ef-assess-progress');
+          var label = $btn.text();
+          var data  = {
+            _csrf: CSRF,
+            kind: $form.find('[name="kind"]').val(),
+            resource_id: $form.find('[name="resource_id"]').val(),
+            fresh: $form.find('[name="fresh"]').val() || '',
+            first: '1'
+          };
+
+          $('form[data-assess-form] button[type="submit"]').prop('disabled', true);
+          $btn.addClass('is-loading').attr('aria-busy', 'true');
+          $log.removeAttr('hidden').empty()
+              .append($('<p>').text('Checking which questions you already have...'));
+
+          function say(text) {
+            $log.append($('<p>').text(text));
+            $log.scrollTop($log.prop('scrollHeight'));
+          }
+          function stop(text) {
+            $('form[data-assess-form] button[type="submit"]').prop('disabled', false);
+            $btn.removeClass('is-loading').removeAttr('aria-busy').text(label);
+            $log.append($('<p class="ef-assess-error">').text(text));
+          }
+          function step() {
+            $.post('actions/assessment_prepare.php', data)
+              .done(function (res) {
+                data.first = '';
+                if (!res || !res.ok) { stop((res && res.error) || 'It could not be prepared.'); return; }
+                say(res.message);
+                if (res.done && res.url) {
+                  window.location.href = res.url;
+                } else if (!res.done) {
+                  step();
+                }
+              })
+              .fail(function (xhr) {
+                var msg = 'Could not reach the server. Nothing was lost; press the button again.';
+                try { msg = JSON.parse(xhr.responseText).error || msg; } catch (err) {}
+                stop(msg);
+              });
+          }
+          step();
+        });
+
+        /* One message per topic row, gone after 15 seconds.
+
+           The message is inserted AFTER the row, not inside it, so the old
+           cleanup ($row.find) never found it and every Retry stacked another
+           copy underneath. Each note is now keyed to its topic id and the
+           previous one is removed before a new one is shown. */
+        var GEN_NOTE_MS = 15000;
+        function genNote($row, id, text) {
+          $('[data-gen-note="' + id + '"]').stop(true).remove();
+          clearTimeout($row.data('genNoteTimer'));
+          var $note = $('<p class="ef-note" style="margin:0 0 10px 50px;"></p>')
+            .attr({ 'data-gen-note': id, 'role': 'status' })
+            .text(text);
+          $row.after($note);
+          $row.data('genNoteTimer', setTimeout(function () {
+            $note.fadeOut(400, function () { $note.remove(); });
+          }, GEN_NOTE_MS));
+        }
+
         $(document).on('click', '[data-generate]', function () {
           var $btn = $(this);
           var $row = $btn.closest('[data-topic-row]');
           var id = $btn.data('generate');
 
           $btn.prop('disabled', true).text('Writing...');
-          $row.find('[data-gen-note]').remove();
+          $('[data-gen-note="' + id + '"]').remove();
 
           $.post('actions/generate_activity.php', { topic_progress_id: id, _csrf: CSRF })
             .done(function (res) {
@@ -1068,22 +1352,19 @@ $pastExams  = exam_list($uid, 5);
                 if (res.rejected > 0) {
                   msg += ' ' + res.rejected + ' discarded in validation.';
                 }
-                $row.after('<p class="ef-note" data-gen-note style="margin:0 0 10px 50px;">' +
-                           $('<div>').text(msg).html() + '</p>');
+                genNote($row, id, msg);
                 // Long enough to actually read the result before the list refreshes.
                 setTimeout(function () { window.location.reload(); }, 2600);
               } else {
                 $btn.prop('disabled', false).text('Retry');
-                $row.after('<p class="ef-note" data-gen-note style="margin:0 0 10px 50px;">' +
-                  $('<div>').text((res && res.error) || 'Generation failed.').html() + '</p>');
+                genNote($row, id, (res && res.error) || 'Generation failed.');
               }
             })
             .fail(function (xhr) {
               $btn.prop('disabled', false).text('Retry');
               var msg = 'Could not reach the server.';
               try { msg = JSON.parse(xhr.responseText).error || msg; } catch (e) {}
-              $row.after('<p class="ef-note" data-gen-note style="margin:0 0 10px 50px;">' +
-                $('<div>').text(msg).html() + '</p>');
+              genNote($row, id, msg);
             });
         });
       });
@@ -1210,6 +1491,98 @@ $weekMax = max(1, max(array_column($week, 'value')));
             </section>
           </div>
         </div>
+
+        <?php
+        /* Advanced learning analytics: a Premium and Institutional extra
+           (3 December 2026), and a NEW card, so nothing above it was taken
+           from the Free plan. Arithmetic over the learner's own answers in
+           includes/analytics.php; no provider call on page load. */
+        $advanced = plan_allows($uid, 'advanced_analytics');
+        ?>
+        <section class="ef-card ef-card-lg ef-analytics" style="margin-top:20px;">
+          <div class="ef-card-head">
+            <div>
+              <div class="ef-card-title">Advanced learning analytics</div>
+              <div class="ef-card-sub">Where your marks come from: by question format, by thinking level, and across examinations</div>
+            </div>
+            <span class="ef-band ef-band-developing">Premium</span>
+          </div>
+
+          <?php if (!$advanced): ?>
+            <div class="ef-plan-locked">
+              <p>
+                Part of the Premium and Institutional plans: your accuracy on multiple choice
+                against identification, your accuracy at each Bloom level, and the trend across
+                your mock examinations. Everything else on this page is yours on every plan.
+              </p>
+              <p class="ef-list-meta">
+                Plans are granted by the EduFlex team at no charge. See
+                <a href="settings.php">Settings</a> for what each includes, or ask from the
+                <a href="support.php">Support</a> page.
+              </p>
+            </div>
+          <?php else: ?>
+            <?php
+              $an = analytics_advanced($uid);
+              $toneOf = static fn(array $r): string => $r['total'] < MASTERY_MIN_ITEMS
+                  ? 'none' : mastery_band((float) $r['pct'], MASTERY_MIN_ITEMS);
+            ?>
+            <div class="ef-analytics-grid">
+              <div>
+                <div class="ef-eyebrow" style="margin-bottom:10px;">By question format</div>
+                <?php foreach ($an['by_format'] as $r): ?>
+                  <div class="ef-mastery">
+                    <div class="ef-mastery-row-top">
+                      <span class="ef-mastery-name"><?= e($r['label']) ?></span>
+                      <span class="ef-mastery-val"><?= $r['total'] > 0 ? round($r['pct']) . '%' : '&ndash;' ?></span>
+                    </div>
+                    <div class="ef-track"><span class="ef-fill-<?= e($toneOf($r)) ?>" style="width:<?= round($r['pct']) ?>%;"></span></div>
+                    <div class="ef-list-meta"><?= (int) $r['correct'] ?> of <?= (int) $r['total'] ?> correct</div>
+                  </div>
+                <?php endforeach; ?>
+              </div>
+
+              <div>
+                <div class="ef-eyebrow" style="margin-bottom:10px;">By Bloom level</div>
+                <?php if (!$an['by_bloom']): ?>
+                  <p class="ef-note">No answers yet.</p>
+                <?php endif; ?>
+                <?php foreach ($an['by_bloom'] as $r): ?>
+                  <div class="ef-mastery">
+                    <div class="ef-mastery-row-top">
+                      <span class="ef-mastery-name"><?= e($r['label']) ?></span>
+                      <span class="ef-mastery-val"><?= round($r['pct']) ?>%</span>
+                    </div>
+                    <div class="ef-track"><span class="ef-fill-<?= e($toneOf($r)) ?>" style="width:<?= round($r['pct']) ?>%;"></span></div>
+                    <div class="ef-list-meta"><?= (int) $r['correct'] ?> of <?= (int) $r['total'] ?> correct</div>
+                  </div>
+                <?php endforeach; ?>
+              </div>
+
+              <div>
+                <div class="ef-eyebrow" style="margin-bottom:10px;">Mock examinations</div>
+                <?php if (!$an['exams']): ?>
+                  <p class="ef-note">No examination finished yet. Take one from Practice.</p>
+                <?php else: ?>
+                  <div class="ef-analytics-exams">
+                    <?php foreach ($an['exams'] as $x): ?>
+                      <?php $t = mastery_band($x['score'], MASTERY_MIN_ITEMS); ?>
+                      <div class="ef-analytics-exam" title="<?= e($x['title']) ?>">
+                        <span class="ef-analytics-bar ef-fill-<?= e($t) ?>" style="height:<?= max(4, round($x['score'])) ?>%;"></span>
+                        <span class="ef-analytics-score"><?= round($x['score']) ?>%</span>
+                        <span class="ef-list-meta" style="margin:0;"><?= e(date('j M', strtotime($x['completed_at']) ?: time())) ?></span>
+                      </div>
+                    <?php endforeach; ?>
+                  </div>
+                <?php endif; ?>
+              </div>
+            </div>
+            <p class="ef-note" style="margin-top:14px;">
+              From all <?= (int) $an['answers'] ?> answers you have given. A format or level with
+              fewer than <?= (int) MASTERY_MIN_ITEMS ?> answers is shown without a band colour.
+            </p>
+          <?php endif; ?>
+        </section>
         <?php endif; ?>
       </div>'''
 
@@ -1720,6 +2093,11 @@ $emailVerified = $emailSecurityEnabled && verification_user($uid)['email_verifie
 
 $hasAvatar = avatar_has($uid);
 $plan      = subscription_for($uid);
+/* Plan requests (3 December 2026): how a learner asks for Premium or
+   Institutional. Nothing is paid; the request goes to the team's queue. */
+$planPending = plan_request_pending($uid);
+$planReqOk   = flash_get('plan_request_ok');
+$planReqErr  = flash_get('plan_request_error');
 ?>
       <div class="ef-content">
 
@@ -1967,15 +2345,14 @@ $plan      = subscription_for($uid);
 
           <div class="ef-col-fixed-360 ef-stack">
             <?php
-            /* Account and Access Management 5: Manage Subscription. The
-               subscription row has existed since registration; this is the
-               first thing that reads it. There is nothing to buy, so the card
-               states the plan, what it includes, and that EduFlex will never
-               ask for money. The premium tier is shown as designed and
-               unavailable because the Chapter III data dictionary defines
-               plan_type as "free or premium"; see includes/subscription.php. */
+            /* Account and Access Management 5: Manage Subscription. Since
+               3 December 2026 the business model the panel recommended: Free,
+               Premium and Institutional, granted by the EduFlex team with no
+               payment. The card states the plan, what it includes, what is
+               left of its allowances, and the other plans for comparison;
+               see includes/subscription.php. */
             ?>
-            <section class="ef-card ef-card-lg">
+            <section class="ef-card ef-card-lg" id="your-plan">
               <div class="ef-card-head" style="margin-bottom:6px;">
                 <div class="ef-card-title">Your plan</div>
                 <span class="ef-band ef-band-<?= e(subscription_status_band($plan['status'])) ?>">
@@ -1985,6 +2362,21 @@ $plan      = subscription_for($uid);
               <div class="ef-card-sub" style="margin-bottom:14px;">
                 <?= e(subscription_since($plan)) ?>
               </div>
+
+              <?php if ($plan['lapsed']): ?>
+                <div class="ef-alert ef-alert-error" style="font-size:12.5px;">
+                  This plan is <?= e(strtolower(subscription_status_label($plan['status']))) ?>
+                  <?= $plan['status'] === 'active' ? '(its end date has passed)' : '' ?>,
+                  so the Free plan's settings apply until the EduFlex team renews it.
+                </div>
+              <?php endif; ?>
+
+              <?php if ($plan['institution'] !== null): ?>
+                <p class="ef-second" style="font-size:12.5px;margin-bottom:10px;">
+                  Through <strong><?= e($plan['institution']['name']) ?></strong>. The EduFlex team
+                  can see your progress summary alongside the rest of your institution's group.
+                </p>
+              <?php endif; ?>
 
               <p class="ef-second" style="font-size:12.5px;line-height:1.6;margin-bottom:12px;">
                 <?= e($plan['summary']) ?>
@@ -1996,18 +2388,90 @@ $plan      = subscription_for($uid);
                 <?php endforeach; ?>
               </ul>
 
-              <?php foreach (SUBSCRIPTION_PLANS as $key => $other): ?>
-                <?php if ($key === $plan['plan'] || $other['available']) { continue; } ?>
+              <?php $allow = plan_allowance_lines($uid); ?>
+              <?php if ($allow['generations'] !== null || $allow['mock_exams'] !== null): ?>
+                <div class="ef-plan-usage">
+                  <?php foreach ($allow as $line): if ($line === null) { continue; } ?>
+                    <p><?= e($line) ?></p>
+                  <?php endforeach; ?>
+                </div>
+              <?php endif; ?>
+
+              <?php
+              /* The other plans, for comparison. Each list is computed from the
+                 same settings that are enforced, so it cannot promise more
+                 than the plan does. There is no Buy button: plans are granted
+                 by the EduFlex team, and subscription_cost_statement() says so. */
+              ?>
+              <?php foreach (plan_definitions() as $key => $other): ?>
+                <?php if ($key === $plan['plan']) { continue; } ?>
                 <div class="ef-plan-future">
-                  <span class="ef-eyebrow"><?= e($other['label']) ?> &middot; not available</span>
-                  <p><?= e($other['summary']) ?></p>
+                  <span class="ef-eyebrow"><?= e((string) $other['label']) ?><?= $other['is_offered'] ? '' : ' &middot; not offered' ?></span>
+                  <p><?= e((string) $other['summary']) ?></p>
                   <ul class="ef-plan-includes ef-plan-includes-muted">
-                    <?php foreach ($other['includes'] as $feature): ?>
+                    <?php foreach (plan_features($other) as $feature): ?>
                       <li><?= e($feature) ?></li>
                     <?php endforeach; ?>
                   </ul>
+                  <?php if ((string) $other['price_note'] !== ''): ?>
+                    <p class="ef-list-meta" style="margin-top:6px;"><?= e((string) $other['price_note']) ?></p>
+                  <?php endif; ?>
                 </div>
               <?php endforeach; ?>
+
+              <?php
+              /* Requesting a plan. The learner's way to "subscribe": no payment,
+                 so the request goes to the team's support queue and is approved
+                 there. Offered for every plan they are not already on. */
+              $requestable = array_filter(plan_definitions(), static fn(array $p, string $k): bool =>
+                  $k !== SUBSCRIPTION_DEFAULT_PLAN && $k !== $plan['effective'] && $p['is_offered'],
+                  ARRAY_FILTER_USE_BOTH);
+              ?>
+              <div class="ef-plan-request">
+                <?php if ($planReqOk): ?><div class="ef-alert ef-alert-ok"><?= e((string) $planReqOk) ?></div><?php endif; ?>
+                <?php if ($planReqErr): ?><div class="ef-alert ef-alert-error"><?= e((string) $planReqErr) ?></div><?php endif; ?>
+
+                <?php if ($planPending !== null): ?>
+                  <span class="ef-eyebrow">Request pending</span>
+                  <p>
+                    You asked for <strong><?= e((string) plan_definition((string) $planPending['plan'])['label']) ?></strong>
+                    <?= $planPending['school'] !== '' ? 'through ' . e((string) $planPending['school']) : '' ?>
+                    on <?= e(date('j F Y', strtotime((string) $planPending['created_at']) ?: time())) ?>.
+                    The team answers on your Support page, and you will get a notification.
+                  </p>
+                  <a class="ef-btn ef-btn-ghost ef-btn-sm" href="support_thread.php?id=<?= (int) $planPending['request_id'] ?>">View your request</a>
+                <?php elseif ($requestable): ?>
+                  <span class="ef-eyebrow">Request a plan</span>
+                  <form method="post" action="actions/plan_request.php" data-plan-request>
+                    <?= csrf_field() ?>
+                    <div class="ef-plan-request-options">
+                      <?php $first = true; foreach ($requestable as $key => $p): ?>
+                        <label class="ef-plan-request-option">
+                          <input type="radio" name="plan" value="<?= e($key) ?>" <?= $first ? 'checked' : '' ?>>
+                          <span><strong><?= e((string) $p['label']) ?></strong>
+                            <span class="ef-list-meta" style="display:block;margin:0;"><?= e((string) $p['price_note']) ?></span></span>
+                        </label>
+                      <?php $first = false; endforeach; ?>
+                    </div>
+                    <?php if (isset($requestable['institutional'])): ?>
+                      <div class="ef-field" data-school-field>
+                        <label class="ef-label" for="plan-school">School or institution <span class="ef-list-meta">(Institutional only)</span></label>
+                        <input class="ef-input" id="plan-school" name="school" maxlength="160" placeholder="e.g. University of Cebu">
+                      </div>
+                    <?php endif; ?>
+                    <div class="ef-field">
+                      <label class="ef-label" for="plan-note">Note to the team <span class="ef-list-meta">(optional)</span></label>
+                      <textarea class="ef-input" id="plan-note" name="note" rows="2" maxlength="1000"
+                                placeholder="e.g. I am preparing for the board exam in March"></textarea>
+                    </div>
+                    <button class="ef-btn ef-btn-primary ef-btn-block" type="submit">Send request</button>
+                  </form>
+                <?php endif; ?>
+              </div>
+
+              <a class="ef-btn ef-btn-ghost ef-btn-block" href="pricing.php" style="margin-top:12px;">
+                See Plans and Pricing
+              </a>
 
               <p class="ef-legal-note" style="font-size:12px;margin-top:14px;">
                 <?= e(subscription_cost_statement()) ?>
@@ -2061,15 +2525,27 @@ $err    = flash_get('notifications_error');
             <h2>Notifications</h2>
             <p>What EduFlex has done with your material, and what it suggests next</p>
           </div>
-          <?php if ($totals['unread'] > 0): ?>
-            <form method="post" action="actions/notifications_read.php" style="margin:0;">
-              <?= csrf_field() ?>
-              <input type="hidden" name="scope" value="all">
-              <input type="hidden" name="filter" value="<?= e($filter) ?>">
-              <button class="ef-btn ef-btn-ghost ef-btn-sm" type="submit">
-                Mark all read
-              </button>
-            </form>
+          <?php if ($totals['total'] > 0): ?>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <?php if ($totals['unread'] > 0): ?>
+                <form method="post" action="actions/notifications_read.php" style="margin:0;">
+                  <?= csrf_field() ?>
+                  <input type="hidden" name="scope" value="all">
+                  <input type="hidden" name="filter" value="<?= e($filter) ?>">
+                  <button class="ef-btn ef-btn-ghost ef-btn-sm" type="submit">
+                    Mark all read
+                  </button>
+                </form>
+              <?php endif; ?>
+              <form method="post" action="actions/notifications_delete.php" style="margin:0;"
+                    data-confirm="<?= e('Delete all ' . notifications_plural($totals['total'], 'notification') . ', read and unread? This cannot be undone.') ?>">
+                <?= csrf_field() ?>
+                <input type="hidden" name="scope" value="all">
+                <button class="ef-btn ef-btn-danger ef-btn-sm" type="submit">
+                  Delete all
+                </button>
+              </form>
+            </div>
           <?php endif; ?>
         </div>
 
@@ -2136,17 +2612,30 @@ $err    = flash_get('notifications_error');
                       <div class="ef-notif-body"><?= e((string) $n['message']) ?></div>
                     </div>
 
-                    <?php if ($unread): ?>
-                      <form method="post" action="actions/notifications_read.php" style="margin:0;">
+                    <div style="display:flex;gap:6px;flex-shrink:0;">
+                      <?php if ($unread): ?>
+                        <form method="post" action="actions/notifications_read.php" style="margin:0;">
+                          <?= csrf_field() ?>
+                          <input type="hidden" name="notification_id"
+                                 value="<?= (int) $n['notification_id'] ?>">
+                          <input type="hidden" name="filter" value="<?= e($filter) ?>">
+                          <button class="ef-btn ef-btn-ghost ef-btn-sm" type="submit">
+                            Mark read
+                          </button>
+                        </form>
+                      <?php endif; ?>
+                      <form method="post" action="actions/notifications_delete.php" style="margin:0;"
+                            data-confirm="Delete this notification? This cannot be undone.">
                         <?= csrf_field() ?>
                         <input type="hidden" name="notification_id"
                                value="<?= (int) $n['notification_id'] ?>">
                         <input type="hidden" name="filter" value="<?= e($filter) ?>">
-                        <button class="ef-btn ef-btn-ghost ef-btn-sm" type="submit">
-                          Mark read
+                        <button class="ef-btn ef-btn-danger ef-btn-sm" type="submit"
+                                aria-label="Delete notification: <?= e((string) $n['title']) ?>">
+                          Delete
                         </button>
                       </form>
-                    <?php endif; ?>
+                    </div>
                   </div>
                 <?php endforeach; ?>
 
@@ -2258,6 +2747,7 @@ $draftMessage = (string) ($draft['message'] ?? '');
                         id="request_type" name="request_type" required>
                   <option value="">Choose one</option>
                   <?php foreach (SUPPORT_TYPES as $key => $label): ?>
+                    <?php if (in_array($key, SUPPORT_FORM_HIDDEN_TYPES, true)) { continue; } ?>
                     <option value="<?= e($key) ?>"<?= $draftType === $key ? ' selected' : '' ?>>
                       <?= e($label) ?>
                     </option>
@@ -2367,8 +2857,8 @@ $draftMessage = (string) ($draft['message'] ?? '');
                   How has EduFlex been for you?
                 </div>
                 <div class="ef-card-sub" style="margin-bottom:14px;">
-                  Not a problem report. Tell the team what worked, what did not,
-                  and what you would change.
+                  Not a problem report. Rate your experience from 1 to
+                  <?= SUPPORT_RATING_MAX ?> stars.
                 </div>
 
                 <?php if ($feedbackOk): ?>
@@ -2380,20 +2870,33 @@ $draftMessage = (string) ($draft['message'] ?? '');
 
                 <form action="actions/feedback_submit.php" method="post">
                   <?= csrf_field() ?>
+                  <?php /* Radios, so it works with no JavaScript and with the
+                           keyboard (arrow keys move along the stars). The
+                           highlighting is CSS only: section 22 of eduflex.css. */ ?>
+                  <fieldset class="ef-field ef-stars-field">
+                    <legend class="ef-label">Your rating</legend>
+                    <div class="ef-stars">
+                      <?php for ($s = 1; $s <= SUPPORT_RATING_MAX; $s++): ?>
+                        <input type="radio" id="rating-<?= $s ?>" name="rating"
+                               value="<?= $s ?>"<?= $s === 1 ? ' required' : '' ?>>
+                        <label class="ef-star" for="rating-<?= $s ?>"
+                               title="<?= $s ?> of <?= SUPPORT_RATING_MAX ?>"><span
+                               aria-hidden="true">&#9733;</span><span
+                               class="visually-hidden"><?= $s ?> <?= $s === 1 ? 'star' : 'stars' ?></span></label>
+                      <?php endfor; ?>
+                    </div>
+                  </fieldset>
                   <div class="ef-field">
-                    <label class="ef-label" for="experience">Your experience</label>
+                    <label class="ef-label" for="experience">Comment (optional)</label>
                     <textarea class="ef-input" id="experience"
-                              name="experience" rows="5"
-                              minlength="<?= SUPPORT_MESSAGE_MIN ?>"
+                              name="experience" rows="3"
                               maxlength="<?= SUPPORT_MESSAGE_MAX ?>"
-                              placeholder="The practice questions were useful, but..."
-                              required><?= e($feedbackDraft) ?></textarea>
+                              placeholder="Anything you would like to add"><?= e($feedbackDraft) ?></textarea>
                     <p class="ef-note">
-                      At least <?= SUPPORT_MESSAGE_MIN ?> characters. Your name is
-                      attached, and only the project team can read it.
+                      Your name is attached, and only the project team can read it.
                     </p>
                   </div>
-                  <button class="ef-btn ef-btn-primary" type="submit">Send feedback</button>
+                  <button class="ef-btn ef-btn-primary" type="submit">Send rating</button>
                 </form>
               </section>
           </div>
@@ -2458,6 +2961,7 @@ STATS = "require_once __DIR__ . '/../includes/stats.php';"
 # ============================================================================
 PRACTICE_RUN_REQUIRES = """require_once __DIR__ . '/../includes/attempts.php';
 require_once __DIR__ . '/../includes/exams.php';
+require_once __DIR__ . '/../includes/assessments.php';
 
 /* The shell prints markup as soon as the body runs, so the attempt has to be
    resolved here, while a redirect is still possible. auth_require_login()
@@ -2485,10 +2989,363 @@ $isExam    = exam_is_exam($attempt['activity_type'] ?? null);
 $topicName = $attempt['topic_name'] !== null
     ? (string) $attempt['topic_name']
     : ($isExam ? 'Several topics' : 'Untitled topic');
+/* Identification Practice and the Mock Examination are taken as a paper: every
+   question on one page, one Submit. Practice sets keep the one-at-a-time
+   runner below. includes/assessments.php. */
+$isPaper   = assess_is_paper($attempt['activity_type'] ?? null);
+$isIdent   = ($attempt['activity_type'] ?? '') === ASSESS_TYPE_IDENTIFICATION;
+$runError  = flash_get('error');
+$runOk     = flash_get('practice_ok');
 ?>
       <div class="ef-content">
 
-<?php if ($finished): ?>
+<?php if ($isPaper && $finished): ?>
+<?php
+  $review   = assess_review($attemptId, $uid);
+  $summary  = assess_summary($review);
+  $score    = (float) $attempt['score'];
+  $correct  = count(array_filter($review, static fn(array $r): bool => $r['is_correct']));
+  $wrong    = count($review) - $correct;
+  $aiJudged = count(array_filter($review, static fn(array $r): bool => $r['method'] === 'ai'));
+  $tone     = $score >= MASTERY_MASTERED_AT ? 'mastered'
+            : ($score >= MASTERY_DEVELOPING_AT ? 'developing' : 'weak');
+  $letters  = ['A', 'B', 'C', 'D', 'E', 'F'];
+  $pct      = static fn(int $c, int $t): int => $t > 0 ? (int) round($c / $t * 100) : 0;
+?>
+        <div class="ef-page-head">
+          <div>
+            <h2><?= $isIdent ? 'Identification result' : 'Examination result' ?></h2>
+            <p><?= e((string) $attempt['title']) ?></p>
+          </div>
+          <a class="ef-btn ef-btn-ghost" href="practice.php">Back to practice</a>
+        </div>
+
+        <?php if ($runError): ?><div class="ef-alert ef-alert-error"><?= e((string) $runError) ?></div><?php endif; ?>
+
+        <div class="ef-runner ef-runner-wide">
+          <section class="ef-card ef-card-lg ef-paper-score">
+            <div class="ef-score-ring ef-ring-<?= e($tone) ?>">
+              <div class="ef-score-value"><?= round($score) ?>%</div>
+              <div class="ef-score-label">Score</div>
+            </div>
+            <div class="ef-paper-score-main">
+              <p class="ef-paper-score-line"><?= $correct ?> of <?= count($review) ?> correct</p>
+              <div class="ef-stats ef-paper-stats">
+                <?php foreach ([ITEM_MC => 'Multiple choice', ITEM_ID => 'Identification'] as $type => $label): ?>
+                  <?php $t = $summary['by_type'][$type]; if ($t['total'] === 0) { continue; } ?>
+                  <div class="ef-stat">
+                    <div class="ef-stat-label"><?= e($label) ?></div>
+                    <div class="ef-stat-value"><?= $t['correct'] ?>/<?= $t['total'] ?></div>
+                    <div class="ef-list-meta"><?= $pct($t['correct'], $t['total']) ?>%</div>
+                  </div>
+                <?php endforeach; ?>
+                <div class="ef-stat">
+                  <div class="ef-stat-label">To review</div>
+                  <div class="ef-stat-value"><?= $wrong ?></div>
+                  <div class="ef-list-meta">wrong or blank</div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="ef-card ef-card-lg" style="margin-top:20px;">
+            <div class="ef-card-title" style="margin-bottom:6px;">Your performance</div>
+            <div class="ef-card-sub" style="margin-bottom:14px;">
+              By topic, weakest first. Every answer here has already counted toward that
+              topic's mastery, at the same weighting a practice answer carries.
+            </div>
+            <?php if ($summary['improve']): ?>
+              <div class="ef-paper-improve">
+                <strong>Needs improvement:</strong>
+                <?= e(implode(', ', $summary['improve'])) ?>.
+                Practise these next; the Practice screen recommends the weakest one first.
+              </div>
+            <?php else: ?>
+              <div class="ef-paper-improve ef-paper-improve-ok">
+                <strong>No topic fell below <?= (int) MASTERY_DEVELOPING_AT ?>%.</strong>
+                Keep going, or take a fresh paper to confirm it.
+              </div>
+            <?php endif; ?>
+            <div style="overflow-x:auto;">
+              <table class="ef-table">
+                <thead><tr><th>Topic</th><th>Correct</th><th>Score</th></tr></thead>
+                <tbody>
+                <?php foreach ($summary['by_topic'] as $row): ?>
+                  <?php $band = mastery_band((float) $row['pct'], MASTERY_MIN_ITEMS); ?>
+                  <tr>
+                    <td><?= e($row['topic']) ?></td>
+                    <td><?= (int) $row['correct'] ?> of <?= (int) $row['total'] ?></td>
+                    <td><span class="ef-band ef-band-<?= e($band) ?>"><?= round((float) $row['pct']) ?>%</span></td>
+                  </tr>
+                <?php endforeach; ?>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="ef-card ef-card-lg" style="margin-top:20px;">
+            <div class="ef-card-head">
+              <div class="ef-card-title">Answers and explanations</div>
+              <?php if ($wrong > 0): ?>
+                <button class="ef-btn ef-btn-ghost ef-btn-sm" type="button" data-only-wrong
+                        aria-pressed="false">Show only the <?= $wrong ?> to review</button>
+              <?php endif; ?>
+            </div>
+
+            <?php foreach ($review as $i => $r): ?>
+              <div class="ef-review-item ef-paper-review<?= $r['is_correct'] ? ' is-right' : ' is-wrong' ?>">
+                <div class="ef-paper-q-meta">
+                  <span class="ef-paper-num"><?= $i + 1 ?></span>
+                  <span class="ef-paper-type"><?= $r['item_type'] === ITEM_ID ? 'Identification' : 'Multiple choice' ?></span>
+                  <?php if ($r['topic'] !== ''): ?><span class="ef-list-meta" style="margin:0;"><?= e($r['topic']) ?></span><?php endif; ?>
+                  <span class="<?= $r['is_correct'] ? 'ef-review-right' : 'ef-review-wrong' ?>" style="margin-left:auto;">
+                    <?= $r['is_correct'] ? 'Correct' : ($r['answered'] ? 'Incorrect' : 'Not answered') ?>
+                  </span>
+                </div>
+                <div class="ef-review-q"><?= e($r['question_text']) ?></div>
+
+                <?php if ($r['item_type'] === ITEM_MC): ?>
+                  <ul class="ef-paper-opts">
+                    <?php foreach ($r['options'] as $n => $opt): ?>
+                      <?php
+                        $isKey    = mb_strtolower(trim($opt)) === mb_strtolower(trim($r['correct_answer']));
+                        $isChosen = $r['user_answer'] !== null
+                                    && mb_strtolower(trim($opt)) === mb_strtolower(trim((string) $r['user_answer']));
+                      ?>
+                      <li class="<?= $isKey ? 'is-key' : '' ?><?= $isChosen && !$isKey ? ' is-chosen-wrong' : '' ?>">
+                        <span class="ef-option-key"><?= e($letters[$n] ?? (string) ($n + 1)) ?></span>
+                        <span><?= e($opt) ?></span>
+                        <?php if ($isKey): ?><span class="ef-paper-tag">Correct answer</span><?php endif; ?>
+                        <?php if ($isChosen): ?><span class="ef-paper-tag ef-paper-tag-you">Your answer</span><?php endif; ?>
+                      </li>
+                    <?php endforeach; ?>
+                  </ul>
+                <?php else: ?>
+                  <div class="ef-review-line">
+                    Your answer:
+                    <strong><?= $r['answered'] ? e((string) $r['user_answer']) : '<em>left blank</em>' ?></strong>
+                    <br>
+                    Correct answer: <strong><?= e($r['correct_answer']) ?></strong>
+                    <?php if ($r['accepted']): ?>
+                      <span class="ef-list-meta">(also accepted: <?= e(implode(', ', $r['accepted'])) ?>)</span>
+                    <?php endif; ?>
+                    <?php if ($r['method'] === 'accepted'): ?>
+                      <br><span class="ef-paper-how">Accepted: matches an alternative way of writing the answer.</span>
+                    <?php elseif ($r['method'] === 'ai'): ?>
+                      <br><span class="ef-paper-how">
+                        <?= $r['is_correct'] ? 'Accepted by the AI checker as the same answer' : 'Checked by the AI checker and not accepted' ?><?= $r['detail'] !== null && $r['detail'] !== '' ? ': ' . e((string) $r['detail']) : '.' ?>
+                      </span>
+                    <?php elseif ($r['method'] === 'none' && $r['detail']): ?>
+                      <br><span class="ef-paper-how"><?= e((string) $r['detail']) ?></span>
+                    <?php endif; ?>
+                  </div>
+                <?php endif; ?>
+
+                <?php if ($r['explanation'] !== null && $r['explanation'] !== ''): ?>
+                  <div class="ef-paper-explain<?= $r['is_correct'] ? '' : ' is-emphasis' ?>">
+                    <strong><?= $r['is_correct'] ? 'Why:' : 'Explanation:' ?></strong>
+                    <?= e((string) $r['explanation']) ?>
+                  </div>
+                <?php endif; ?>
+              </div>
+            <?php endforeach; ?>
+          </section>
+
+          <section class="ef-card ef-card-sky" style="margin-top:20px;">
+            <span class="ef-eyebrow">Responsible AI</span>
+            <p class="ef-second" style="font-size:12.5px;margin-top:8px;line-height:1.6;">
+              These questions were written by a language model from your own material and
+              checked automatically before being stored. Typed answers were marked against the
+              answer key first; <?= $aiJudged === 0 ? 'none needed' : $aiJudged . ' needed' ?>
+              the AI checker, and each of those says so above. If a mark looks wrong, trust
+              your material over EduFlex and report it from the Support page.
+            </p>
+          </section>
+
+          <div class="ef-runner-foot">
+            <form method="post" action="actions/attempt_start.php" style="margin:0;">
+              <?= csrf_field() ?>
+              <input type="hidden" name="activity_id" value="<?= (int) $attempt['activity_id'] ?>">
+              <button class="ef-btn ef-btn-ghost" type="submit">Retake in a new order</button>
+            </form>
+            <a class="ef-btn ef-btn-primary" href="practice.php">Back to practice</a>
+          </div>
+        </div>
+
+      <script>
+      document.addEventListener('DOMContentLoaded', function () {
+        // The paper is marked, so the answers kept in this browser can go.
+        try { window.localStorage.removeItem('eduflex-paper-' + <?= $attemptId ?>); } catch (err) {}
+
+        $('[data-only-wrong]').on('click', function () {
+          var on = $(this).attr('aria-pressed') !== 'true';
+          $(this).attr('aria-pressed', on ? 'true' : 'false')
+                 .text(on ? 'Show every question' : $(this).data('label-off') || 'Show only the ones to review');
+          $('.ef-paper-review.is-right').prop('hidden', on);
+        }).each(function () { $(this).data('label-off', $(this).text()); });
+      });
+      </script>
+
+<?php elseif ($isPaper): ?>
+<?php
+  $paper     = assess_paper_items($attemptId, (int) $attempt['activity_id']);
+  $mcCount   = count(array_filter($paper, static fn(array $q): bool => $q['item_type'] === ITEM_MC));
+  $idCount   = count($paper) - $mcCount;
+  $letters   = ['A', 'B', 'C', 'D', 'E', 'F'];
+  $submitLbl = $isIdent ? 'Submit answers' : 'Submit Examination';
+?>
+        <div class="ef-page-head">
+          <div>
+            <h2><?= $isIdent ? 'Identification Practice' : 'Mock Examination' ?></h2>
+            <p>
+              <?= count($paper) ?> questions
+              <?php if ($mcCount > 0): ?>&middot; <?= $mcCount ?> multiple choice<?php endif; ?>
+              <?php if ($idCount > 0): ?>&middot; <?= $idCount ?> identification<?php endif; ?>
+            </p>
+          </div>
+          <a class="ef-btn ef-btn-ghost" href="practice.php">Leave</a>
+        </div>
+
+        <?php if ($runOk): ?><div class="ef-alert ef-alert-ok"><?= e((string) $runOk) ?></div><?php endif; ?>
+        <?php if ($runError): ?><div class="ef-alert ef-alert-error"><?= e((string) $runError) ?></div><?php endif; ?>
+
+        <div class="ef-runner ef-runner-wide" data-paper="<?= $attemptId ?>" data-total="<?= count($paper) ?>">
+
+          <div class="ef-paper-bar">
+            <div class="ef-paper-bar-text">
+              <strong data-answered>0</strong> of <?= count($paper) ?> answered
+            </div>
+            <div class="ef-runner-bar" style="flex:1;margin:0;"><div class="ef-runner-fill"></div></div>
+            <button class="ef-btn ef-btn-primary ef-btn-sm" type="submit" form="ef-paper-form"
+                    data-loading-text="Marking...">
+              <?= e($submitLbl) ?>
+            </button>
+          </div>
+
+          <p class="ef-note" style="margin:0 0 14px;">
+            Answer in any order; nothing is marked until you submit. Multiple choice: pick one
+            of A to D. Identification: type the term, name or number. Capitals, spacing and
+            punctuation do not matter. Your answers are kept in this browser if you leave and
+            come back.
+          </p>
+
+          <form id="ef-paper-form" method="post" action="actions/assessment_submit.php" autocomplete="off">
+            <?= csrf_field() ?>
+            <input type="hidden" name="attempt_id" value="<?= $attemptId ?>">
+
+            <?php foreach ($paper as $i => $q): ?>
+              <fieldset class="ef-card ef-paper-q" data-q="<?= (int) $q['item_id'] ?>"
+                        <?= $q['answered'] ? 'disabled' : '' ?>>
+                <legend class="ef-paper-q-meta">
+                  <span class="ef-paper-num"><?= $i + 1 ?></span>
+                  <span class="ef-paper-type"><?= $q['item_type'] === ITEM_ID ? 'Identification' : 'Multiple choice' ?></span>
+                </legend>
+                <div class="ef-q-text"><?= e($q['question_text']) ?></div>
+
+                <?php if ($q['answered']): ?>
+                  <p class="ef-note">Already answered earlier: <?= e((string) ($q['user_answer'] ?? 'skipped')) ?></p>
+                <?php elseif ($q['item_type'] === ITEM_MC): ?>
+                  <div class="ef-paper-options">
+                    <?php foreach ($q['options'] as $n => $opt): ?>
+                      <label class="ef-paper-opt">
+                        <input type="radio" name="answer[<?= (int) $q['item_id'] ?>]" value="<?= e($opt) ?>">
+                        <span class="ef-option-key"><?= e($letters[$n] ?? (string) ($n + 1)) ?></span>
+                        <span><?= e($opt) ?></span>
+                      </label>
+                    <?php endforeach; ?>
+                  </div>
+                <?php else: ?>
+                  <label class="ef-label" for="ans-<?= (int) $q['item_id'] ?>" style="margin-top:10px;">Your answer</label>
+                  <input class="ef-input ef-paper-text" type="text" id="ans-<?= (int) $q['item_id'] ?>"
+                         name="answer[<?= (int) $q['item_id'] ?>]" maxlength="<?= (int) IDENT_ANSWER_MAX ?>"
+                         autocomplete="off" spellcheck="false" placeholder="Type the answer">
+                <?php endif; ?>
+              </fieldset>
+            <?php endforeach; ?>
+
+            <div class="ef-runner-foot">
+              <span class="ef-note" data-left></span>
+              <button class="ef-btn ef-btn-primary" type="submit" data-loading-text="Marking your answers...">
+                <?= e($submitLbl) ?>
+              </button>
+            </div>
+          </form>
+        </div>
+
+      <script>
+      document.addEventListener('DOMContentLoaded', function () {
+        var $runner = $('[data-paper]');
+        var total   = parseInt($runner.data('total'), 10) || 0;
+        var store   = 'eduflex-paper-' + $runner.data('paper');
+        var $form   = $('#ef-paper-form');
+
+        function answers() {
+          var out = {};
+          $form.find('input[type="radio"]:checked, input.ef-paper-text').each(function () {
+            if (this.value !== '') { out[this.name] = this.value; }
+          });
+          return out;
+        }
+        function count() {
+          var n = 0;
+          $form.find('fieldset[data-q]').each(function () {
+            var $q = $(this);
+            if ($q.prop('disabled') || $q.find('input[type="radio"]:checked').length
+                || $.trim($q.find('input.ef-paper-text').val() || '') !== '') { n++; }
+          });
+          $('[data-answered]').text(n);
+          $runner.find('.ef-runner-fill').css('width', (total ? n / total * 100 : 0) + '%');
+          var left = total - n;
+          $('[data-left]').text(left > 0 ? left + ' still unanswered' : 'Every question answered');
+          return n;
+        }
+
+        /* Restore what was typed before, so a closed tab or a dropped
+           connection does not cost the learner a long paper. Kept in this
+           browser only; nothing is sent until Submit. */
+        try {
+          var saved = JSON.parse(window.localStorage.getItem(store) || '{}');
+          $.each(saved, function (name, value) {
+            var $f = $form.find('[name="' + name.replace(/"/g, '') + '"]');
+            if ($f.is(':radio')) {
+              $f.filter(function () { return this.value === value; }).prop('checked', true);
+            } else {
+              $f.val(value);
+            }
+          });
+        } catch (err) {}
+
+        $form.on('input change', 'input', function () {
+          try { window.localStorage.setItem(store, JSON.stringify(answers())); } catch (err) {}
+          count();
+        });
+
+        // Enter in a typed answer moves on rather than submitting the paper.
+        $form.on('keydown', 'input.ef-paper-text', function (e) {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            var $all = $form.find('input.ef-paper-text:enabled');
+            var $next = $all.eq($all.index(this) + 1);
+            if ($next.length) { $next.focus(); }
+          }
+        });
+
+        $form.on('submit', function (e) {
+          var left = total - count();
+          if (left > 0 && !window.confirm(left + (left === 1 ? ' question is' : ' questions are')
+              + ' unanswered and will be marked wrong. Submit anyway?')) {
+            e.preventDefault();
+          }
+          /* The saved answers are NOT cleared here. If the submit fails (an
+             expired session, a dropped connection) they are still needed. The
+             result page clears them once the paper is really marked. */
+        });
+
+        count();
+      });
+      </script>
+
+<?php elseif ($finished): ?>
 <?php
   $review  = attempt_review($attemptId, $uid);
   $score   = (float) $attempt['score'];
@@ -2537,6 +3394,32 @@ $topicName = $attempt['topic_name'] !== null
                 &middot; <?= e((string) $attempt['bloom_level']) ?> level
               <?php endif; ?>
             </p>
+            <?php
+            /* Compared with the attempt before this one on the same set
+               (3 December 2026). Read from the attempt rows, all kept. */
+            $runHist = attempt_history((int) $attempt['activity_id'], $uid);
+            $thisRow = null;
+            $before  = null;
+            foreach ($runHist['completed'] ?? [] as $hRow) {
+                if ((int) $hRow['attempt_id'] === $attemptId) { $thisRow = $hRow; break; }
+                $before = $hRow;
+            }
+            ?>
+            <?php if ($thisRow !== null): ?>
+              <div class="ef-set-result-compare">
+                <?php /* One span per idea: the container is a flex row, and loose
+                         text beside <strong> would become separate flex items. */ ?>
+                <?php if ($before === null): ?>
+                  <span>First attempt on this set.</span>
+                <?php else: ?>
+                  <span>Previous attempt: <strong><?= round((float) $before['score']) ?>%</strong>
+                    (<?= (int) $before['correct'] ?> of <?= (int) $before['total_items'] ?>)
+                    &rarr; now <strong><?= round((float) $thisRow['score']) ?>%</strong></span>
+                  <span class="ef-trend ef-trend-<?= e((string) $thisRow['trend']) ?>"><?= e(attempt_trend_label($thisRow['delta'])) ?></span>
+                <?php endif; ?>
+                <a class="ef-assess-link" href="practice_set.php?activity=<?= (int) $attempt['activity_id'] ?>">Score history</a>
+              </div>
+            <?php endif; ?>
           </section>
 
           <?php
@@ -2668,6 +3551,7 @@ $topicName = $attempt['topic_name'] !== null
 
           <div class="ef-runner-foot">
             <a class="ef-btn ef-btn-ghost" href="dashboard.php">See your dashboard</a>
+            <a class="ef-btn ef-btn-ghost" href="practice_set.php?activity=<?= (int) $attempt['activity_id'] ?>">Score history and retake</a>
             <a class="ef-btn ef-btn-primary" href="practice.php">Practise again</a>
           </div>
         </div>
@@ -2903,7 +3787,7 @@ $err        = flash_get('admin_error');
         </section>
 
         <div class="ef-admin-counts">
-          <?php foreach (SUPPORT_STATUSES as $code): ?>
+          <?php foreach (ADMIN_SHOWN_STATUSES as $code): ?>
             <div class="ef-admin-count">
               <div class="ef-admin-count-n"><?= (int) ($counts[$code] ?? 0) ?></div>
               <div class="ef-admin-count-l"><?= e(support_status_label($code)) ?></div>
@@ -2995,7 +3879,7 @@ $keep = static function (array $over) use ($statusFilter, $typeFilter): string {
           <span class="ef-admin-filter-label">Status</span>
           <a class="ef-chip<?= $statusFilter === '' ? ' is-on' : '' ?>"
              href="<?= e($keep(['status' => ''])) ?>">All</a>
-          <?php foreach (SUPPORT_STATUSES as $code): ?>
+          <?php foreach (ADMIN_SHOWN_STATUSES as $code): ?>
             <a class="ef-chip<?= $statusFilter === $code ? ' is-on' : '' ?>"
                href="<?= e($keep(['status' => $code])) ?>"><?= e(support_status_label($code)) ?></a>
           <?php endforeach; ?>
@@ -3043,8 +3927,9 @@ ADMIN_FEEDBACK = '''<?php
 $statusFilter = (string) ($_GET['status'] ?? '');
 $typeFilter   = '';
 
-$items  = admin_feedback($statusFilter);
-$counts = admin_type_counts();
+$items   = admin_feedback($statusFilter);
+$counts  = admin_type_counts();
+$ratings = support_rating_summary();
 $ok     = flash_get('admin_ok');
 $err    = flash_get('admin_error');
 
@@ -3078,11 +3963,43 @@ $keep = static function (string $status): string {
           <?php endforeach; ?>
         </div>
 
+        <?php /* The star ratings from the Support page's experience box.
+                 Counted from every rating ever given, whatever its status. */ ?>
+        <section class="ef-card ef-rating-summary">
+          <div class="ef-rating-avg">
+            <?php if ($ratings['average'] === null): ?>
+              <div class="ef-rating-avg-n">&ndash;</div>
+              <div class="ef-second" style="font-size:12.5px;">No ratings yet</div>
+            <?php else: ?>
+              <div class="ef-rating-avg-n">
+                <?= e(number_format((float) $ratings['average'], 1)) ?>
+                <span>/ <?= SUPPORT_RATING_MAX ?></span>
+              </div>
+              <?= support_stars_html((int) round((float) $ratings['average'])) ?>
+              <div class="ef-second" style="font-size:12.5px;">
+                from <?= (int) $ratings['count'] ?>
+                <?= (int) $ratings['count'] === 1 ? 'rating' : 'ratings' ?>
+              </div>
+            <?php endif; ?>
+          </div>
+          <div class="ef-rating-bars">
+            <?php for ($s = SUPPORT_RATING_MAX; $s >= 1; $s--):
+                    $n   = (int) $ratings['by_star'][$s];
+                    $pct = $ratings['count'] > 0 ? (int) round($n * 100 / $ratings['count']) : 0; ?>
+              <div class="ef-rating-bar">
+                <span class="ef-rating-bar-l"><?= $s ?> &#9733;</span>
+                <span class="ef-rating-bar-track"><span style="width:<?= $pct ?>%;"></span></span>
+                <span class="ef-rating-bar-n"><?= $n ?></span>
+              </div>
+            <?php endfor; ?>
+          </div>
+        </section>
+
         <div class="ef-admin-filters">
           <span class="ef-admin-filter-label">Status</span>
           <a class="ef-chip<?= $statusFilter === '' ? ' is-on' : '' ?>"
              href="<?= e($keep('')) ?>">All</a>
-          <?php foreach (SUPPORT_STATUSES as $code): ?>
+          <?php foreach (ADMIN_SHOWN_STATUSES as $code): ?>
             <a class="ef-chip<?= $statusFilter === $code ? ' is-on' : '' ?>"
                href="<?= e($keep($code)) ?>"><?= e(support_status_label($code)) ?></a>
           <?php endforeach; ?>
@@ -3169,6 +4086,84 @@ $needsReply   = admin_needs_reply($thread);
 
         <div class="ef-row">
           <div class="ef-col ef-stack">
+
+            <?php
+            /* A plan request (3 December 2026): approve it here in one step.
+               admin_plan_request_approve() sets the plan, replies, and marks
+               it resolved. To decline, reply below and mark it resolved. */
+            $askedPlan = (string) $thread['request_type'] === PLAN_REQUEST_TYPE
+                ? plan_request_parse((string) $thread['message']) : null;
+            ?>
+            <?php if ($askedPlan !== null): ?>
+              <?php
+                $learnerSub = subscription_for((int) $thread['user_id']);
+                $matched    = $askedPlan['school'] !== '' ? institution_find_by_name($askedPlan['school']) : null;
+                $openReq    = in_array($status, ['open', 'in_progress'], true);
+              ?>
+              <section class="ef-card ef-card-lg ef-plan-approve">
+                <div class="ef-card-head" style="margin-bottom:6px;">
+                  <div class="ef-card-title">Plan request</div>
+                  <span class="ef-band ef-band-developing"><?= e((string) plan_definition($askedPlan['plan'])['label']) ?></span>
+                </div>
+                <dl class="ef-thread-facts">
+                  <dt>Asked for</dt><dd><?= e((string) plan_definition($askedPlan['plan'])['label']) ?></dd>
+                  <?php if ($askedPlan['school'] !== ''): ?>
+                    <dt>School</dt>
+                    <dd><?= e($askedPlan['school']) ?>
+                      <span class="ef-list-meta" style="margin:0;"><?= $matched !== null ? '(matches an institution)' : '(not an institution yet)' ?></span></dd>
+                  <?php endif; ?>
+                  <dt>Current plan</dt><dd><?= e($learnerSub['label']) ?><?= $learnerSub['lapsed'] ? ' (lapsed)' : '' ?></dd>
+                </dl>
+
+                <?php if (!$openReq): ?>
+                  <p class="ef-note">This request has been answered. Change the plan from the
+                    <a href="admin_user.php?id=<?= (int) $thread['user_id'] ?>#subscription">learner's account</a> if needed.</p>
+                <?php else: ?>
+                  <form method="post" action="actions/admin_plan_approve.php">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="request_id" value="<?= $requestId ?>">
+                    <div class="ef-plan-approve-grid">
+                      <div class="ef-field">
+                        <label class="ef-label" for="ap-plan">Plan</label>
+                        <select class="ef-input" id="ap-plan" name="plan_type">
+                          <?php foreach (plan_definitions() as $pk => $pd): if ($pk === SUBSCRIPTION_DEFAULT_PLAN) { continue; } ?>
+                            <option value="<?= e($pk) ?>" <?= $pk === $askedPlan['plan'] ? 'selected' : '' ?>><?= e((string) $pd['label']) ?></option>
+                          <?php endforeach; ?>
+                        </select>
+                      </div>
+                      <div class="ef-field">
+                        <label class="ef-label" for="ap-expires">Ends on <span class="ef-list-meta">(optional)</span></label>
+                        <input class="ef-input" id="ap-expires" name="expires_at" type="date">
+                      </div>
+                    </div>
+                    <div class="ef-field">
+                      <label class="ef-label" for="ap-inst">Institution <span class="ef-list-meta">(Institutional only)</span></label>
+                      <select class="ef-input" id="ap-inst" name="institution_id">
+                        <option value="0">None</option>
+                        <?php foreach (institution_list() as $i): if ((int) $i['is_active'] !== 1) { continue; } ?>
+                          <option value="<?= (int) $i['institution_id'] ?>" <?= $matched !== null && (int) $matched['institution_id'] === (int) $i['institution_id'] ? 'selected' : '' ?>><?= e((string) $i['name']) ?></option>
+                        <?php endforeach; ?>
+                      </select>
+                      <?php if ($askedPlan['school'] !== '' && $matched === null): ?>
+                        <label class="ef-check" style="margin-top:8px;">
+                          <input type="checkbox" name="create_school" value="1" checked>
+                          <span>Add "<?= e($askedPlan['school']) ?>" as a new institution</span>
+                        </label>
+                      <?php endif; ?>
+                    </div>
+                    <div class="ef-field">
+                      <label class="ef-label" for="ap-note">Add to the reply <span class="ef-list-meta">(optional)</span></label>
+                      <textarea class="ef-input" id="ap-note" name="note" rows="2" maxlength="1000"></textarea>
+                    </div>
+                    <button class="ef-btn ef-btn-primary" type="submit">Approve and reply</button>
+                    <p class="ef-note" style="margin-top:10px;">
+                      Sets the plan, tells the learner in a reply, and marks this resolved. No payment
+                      is taken. To decline, write a reply below and choose Send and mark resolved.
+                    </p>
+                  </form>
+                <?php endif; ?>
+              </section>
+            <?php endif; ?>
 
             <section class="ef-card ef-card-lg">
               <div class="ef-card-head">
@@ -4006,6 +5001,7 @@ $tiles = [
 ADMIN_USER_REQUIRES = (
     "require_once __DIR__ . '/../includes/admin.php';\n"
     "require_once __DIR__ . '/../includes/avatar.php';\n"
+    "require_once __DIR__ . '/../includes/subscription.php';\n"
     "admin_require();\n"
     "$account = admin_account((int) ($_GET['id'] ?? 0));\n"
     "if ($account === null) {\n"
@@ -4139,6 +5135,61 @@ $date = static fn($value): string =>
               </section>
             <?php else: ?>
 
+              <?php
+              /* Manage Subscription, the team's side (3 December 2026). The
+                 only way a learner gets Premium or Institutional: no payment,
+                 the team grants it. subscription_assign() refuses team
+                 accounts itself and notifies the learner of a real change. */
+              $sub     = subscription_for($aid);
+              $subInst = $sub['institution']['institution_id'] ?? 0;
+              $insts   = array_filter(institution_list(), static fn(array $i): bool =>
+                             (int) $i['is_active'] === 1 || (int) $i['institution_id'] === (int) $subInst);
+              $subExp  = $sub['expires_at'] ? substr((string) $sub['expires_at'], 0, 10) : '';
+              ?>
+              <form class="ef-card ef-card-lg" action="actions/admin_user_plan.php" method="post" id="subscription">
+                <?= csrf_field() ?>
+                <input type="hidden" name="user_id" value="<?= $aid ?>">
+                <div class="ef-card-head" style="margin-bottom:6px;">
+                  <div class="ef-card-title">Subscription</div>
+                  <span class="ef-band ef-band-<?= e(subscription_status_band($sub['status'])) ?>"><?= e($sub['label']) ?></span>
+                </div>
+                <div class="ef-card-sub" style="margin-bottom:14px;">
+                  <?= e(subscription_since($sub)) ?><?= $sub['lapsed'] ? '. Lapsed: Free settings apply.' : '' ?>
+                  No payment is taken; the plan is granted here.
+                </div>
+                <div class="ef-field">
+                  <label class="ef-label" for="sub-plan">Plan</label>
+                  <select class="ef-input" id="sub-plan" name="plan_type">
+                    <?php foreach (plan_definitions() as $pk => $pd): ?>
+                      <option value="<?= e($pk) ?>" <?= $pk === $sub['plan'] ? 'selected' : '' ?>><?= e((string) $pd['label']) ?></option>
+                    <?php endforeach; ?>
+                  </select>
+                </div>
+                <div class="ef-field">
+                  <label class="ef-label" for="sub-status">Status</label>
+                  <select class="ef-input" id="sub-status" name="status">
+                    <?php foreach (SUBSCRIPTION_STATUSES as $st): ?>
+                      <option value="<?= e($st) ?>" <?= $st === $sub['status'] ? 'selected' : '' ?>><?= e(subscription_status_label($st)) ?></option>
+                    <?php endforeach; ?>
+                  </select>
+                </div>
+                <div class="ef-field">
+                  <label class="ef-label" for="sub-expires">Ends on <span class="ef-list-meta">(optional)</span></label>
+                  <input class="ef-input" id="sub-expires" name="expires_at" type="date" value="<?= e($subExp) ?>">
+                </div>
+                <div class="ef-field">
+                  <label class="ef-label" for="sub-inst">Institution</label>
+                  <select class="ef-input" id="sub-inst" name="institution_id">
+                    <option value="0">None</option>
+                    <?php foreach ($insts as $i): ?>
+                      <option value="<?= (int) $i['institution_id'] ?>" <?= (int) $i['institution_id'] === (int) $subInst ? 'selected' : '' ?>><?= e((string) $i['name']) ?></option>
+                    <?php endforeach; ?>
+                  </select>
+                  <p class="ef-note" style="margin-top:6px;">Required for the Institutional plan. Add schools under <a href="admin_plans.php#institutions">Plans and Institutions</a>.</p>
+                </div>
+                <button class="ef-btn ef-btn-primary ef-btn-block" type="submit">Save subscription</button>
+              </form>
+
               <form class="ef-card ef-card-lg" action="actions/admin_user_update.php" method="post">
                 <?= csrf_field() ?>
                 <input type="hidden" name="user_id" value="<?= $aid ?>">
@@ -4258,8 +5309,706 @@ $date = static fn($value): string =>
 '''
 
 
+# ============================================================================
+# ONE PRACTICE SET: ITS SCORE HISTORY (3 December 2026)
+#
+# What a learner sees when they open a set. It shows the latest score, the
+# total and the date, the change from the attempt before, and every attempt in
+# order, then lets them choose: Retake Practice, Continue an unfinished one, or
+# Start Practice when there is no attempt yet ("Not Attempted Yet").
+#
+# Opening this page NEVER starts an attempt. Only the button does, through
+# actions/attempt_start.php, which writes a new activity_attempt row; every
+# attempt is kept, nothing is overwritten. attempt_history() in attempts.php.
+# ============================================================================
+PRACTICE_SET_REQUIRES = """require_once __DIR__ . '/../includes/attempts.php';
+require_once __DIR__ . '/../includes/assessments.php';
+
+/* Resolved before any output, so a set that is not this learner's redirects
+   rather than rendering half a page. */
+$setHistory = null;
+if (auth_is_logged_in() && auth_user() !== null) {
+    $setHistory = attempt_history((int) ($_GET['activity'] ?? 0), (int) auth_user()['user_id']);
+    if ($setHistory === null) {
+        flash_set('error', 'That practice set was not found.');
+        redirect('practice.php');
+    }
+}"""
+
+PRACTICE_SET = '''<?php
+$act       = $setHistory['activity'];
+$done      = $setHistory['completed'];
+$open      = $setHistory['open'];
+$latest    = $setHistory['latest'];
+$previous  = $setHistory['previous'];
+$isPaperSet = assess_is_paper((string) $act['activity_type']);
+$kindLabel = match ((string) $act['activity_type']) {
+    'mock_exam'      => 'Mock examination',
+    'identification' => 'Identification practice',
+    default          => 'Practice set',
+};
+$toneOf = static fn(float $s): string => $s >= MASTERY_MASTERED_AT ? 'mastered'
+    : ($s >= MASTERY_DEVELOPING_AT ? 'developing' : 'weak');
+$when = static fn($v): string => $v ? date('j M Y, g:i A', strtotime((string) $v) ?: time()) : '';
+?>
+      <div class="ef-content">
+
+        <a class="ef-back-link" href="practice.php">&larr; Practice</a>
+
+        <div class="ef-page-head">
+          <div style="min-width:0;">
+            <h2 class="ef-thread-title"><?= e((string) $act['title']) ?></h2>
+            <p>
+              <?= e($kindLabel) ?> &middot; <?= (int) $act['item_count'] ?> questions
+              <?php if (!$isPaperSet): ?>&middot; <?= e((string) $act['bloom_level']) ?> level<?php endif; ?>
+            </p>
+          </div>
+        </div>
+
+        <div class="ef-row">
+          <div class="ef-col ef-stack">
+
+            <section class="ef-card ef-card-lg ef-set-summary">
+              <?php if ($latest === null): ?>
+                <div class="ef-set-latest">
+                  <span class="ef-eyebrow">Your score</span>
+                  <div class="ef-set-none">Not Attempted Yet</div>
+                  <p class="ef-note" style="margin:0;">
+                    You have not finished this set yet. Your score, the date and how it
+                    compares with later attempts will appear here.
+                  </p>
+                </div>
+              <?php else: ?>
+                <div class="ef-set-latest">
+                  <span class="ef-eyebrow">Most recent score</span>
+                  <div class="ef-set-big ef-text-<?= e($toneOf((float) $latest['score'])) ?>"><?= round((float) $latest['score']) ?>%</div>
+                  <p class="ef-set-line">
+                    <?= (int) $latest['correct'] ?> of <?= (int) $latest['total_items'] ?> correct
+                    &middot; <?= e($when($latest['completed_at'])) ?>
+                  </p>
+                </div>
+                <div class="ef-set-compare">
+                  <div class="ef-stat">
+                    <div class="ef-stat-label">Previous</div>
+                    <div class="ef-stat-value"><?= $previous !== null ? round((float) $previous['score']) . '%' : '&ndash;' ?></div>
+                    <div class="ef-list-meta"><?= $previous !== null ? (int) $previous['correct'] . ' of ' . (int) $previous['total_items'] : 'no earlier attempt' ?></div>
+                  </div>
+                  <div class="ef-stat">
+                    <div class="ef-stat-label">Change</div>
+                    <div class="ef-stat-value ef-trend-<?= e((string) $latest['trend']) ?>">
+                      <?= e(attempt_trend_label($latest['delta'])) ?>
+                    </div>
+                    <div class="ef-list-meta">
+                      <?= match ((string) $latest['trend']) {
+                          'improved' => 'Better than last time',
+                          'declined' => 'Lower than last time',
+                          'same'     => 'Same as last time',
+                          default    => 'Retake to compare',
+                      } ?>
+                    </div>
+                  </div>
+                  <div class="ef-stat">
+                    <div class="ef-stat-label">Best</div>
+                    <div class="ef-stat-value"><?= round((float) $setHistory['best']) ?>%</div>
+                    <div class="ef-list-meta"><?= count($done) ?> attempt<?= count($done) === 1 ? '' : 's' ?></div>
+                  </div>
+                </div>
+              <?php endif; ?>
+
+              <div class="ef-set-actions">
+                <?php if ($open !== null): ?>
+                  <a class="ef-btn ef-btn-primary" href="practice_run.php?attempt=<?= (int) $open['attempt_id'] ?>">
+                    Continue attempt (<?= (int) $open['answered'] ?> of <?= (int) $open['total_items'] ?> answered)
+                  </a>
+                <?php else: ?>
+                  <form method="post" action="actions/attempt_start.php" style="margin:0;">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="activity_id" value="<?= (int) $act['activity_id'] ?>">
+                    <button class="ef-btn ef-btn-primary" type="submit" data-start-set>
+                      <?= $latest === null ? 'Start Practice' : 'Retake Practice' ?>
+                    </button>
+                  </form>
+                <?php endif; ?>
+                <?php if ($latest !== null): ?>
+                  <a class="ef-btn ef-btn-ghost" href="practice_run.php?attempt=<?= (int) $latest['attempt_id'] ?>">Review latest answers</a>
+                <?php endif; ?>
+              </div>
+              <p class="ef-note" style="margin:10px 0 0;">
+                <?= $latest === null
+                    ? 'Nothing starts until you press the button.'
+                    : 'A retake is a new attempt. Your earlier scores are kept below, and every answer counts toward the topic\\'s mastery.' ?>
+                <?= $isPaperSet ? ' The questions come in a new order each time.' : '' ?>
+              </p>
+            </section>
+
+            <section class="ef-card ef-card-lg">
+              <div class="ef-card-head">
+                <div>
+                  <div class="ef-card-title">Score history</div>
+                  <div class="ef-card-sub">Every finished attempt, oldest first, with the change from the one before</div>
+                </div>
+              </div>
+
+              <?php if (!$done): ?>
+                <p class="ef-note">No finished attempts yet.</p>
+              <?php else: ?>
+                <?php if (count($done) > 1): ?>
+                  <div class="ef-set-chart" aria-hidden="true">
+                    <?php foreach ($done as $d): ?>
+                      <div class="ef-set-chart-col" title="Attempt <?= (int) $d['number'] ?>: <?= round((float) $d['score']) ?>%">
+                        <span class="ef-set-chart-val"><?= round((float) $d['score']) ?>%</span>
+                        <span class="ef-set-chart-bar ef-fill-<?= e($toneOf((float) $d['score'])) ?>"
+                              style="height:<?= max(4, round((float) $d['score'])) ?>%;"></span>
+                        <span class="ef-list-meta" style="margin:0;">#<?= (int) $d['number'] ?></span>
+                      </div>
+                    <?php endforeach; ?>
+                  </div>
+                <?php endif; ?>
+                <div style="overflow-x:auto;">
+                  <table class="ef-table">
+                    <thead><tr><th>Attempt</th><th>Completed</th><th>Score</th><th>Correct</th><th>Change</th><th></th></tr></thead>
+                    <tbody>
+                    <?php foreach (array_reverse($done) as $d): ?>
+                      <tr>
+                        <td>#<?= (int) $d['number'] ?><?= $latest !== null && $d['attempt_id'] === $latest['attempt_id'] ? ' <span class="ef-list-meta" style="margin:0;">(latest)</span>' : '' ?></td>
+                        <td><?= e($when($d['completed_at'])) ?></td>
+                        <td><span class="ef-band ef-band-<?= e($toneOf((float) $d['score'])) ?>"><?= round((float) $d['score']) ?>%</span></td>
+                        <td><?= (int) $d['correct'] ?> of <?= (int) $d['total_items'] ?></td>
+                        <td><span class="ef-trend ef-trend-<?= e((string) $d['trend']) ?>"><?= e(attempt_trend_label($d['delta'])) ?></span></td>
+                        <td><a class="ef-assess-link" href="practice_run.php?attempt=<?= (int) $d['attempt_id'] ?>">Review</a></td>
+                      </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                  </table>
+                </div>
+              <?php endif; ?>
+            </section>
+          </div>
+
+          <div class="ef-col-fixed-360 ef-stack">
+            <section class="ef-card ef-card-sky">
+              <span class="ef-eyebrow">How to read this</span>
+              <p class="ef-second" style="font-size:12.5px;margin-top:8px;line-height:1.6;">
+                The score is the share of all <?= (int) $act['item_count'] ?> questions you got right;
+                a skipped question counts as wrong. The change compares each attempt with the
+                one before it. Retaking the same set measures how well you remember these
+                questions, so a new set on the topic is the better test of the topic itself.
+              </p>
+            </section>
+            <?php if ($act['topic_name'] !== null): ?>
+              <section class="ef-card ef-card-lg">
+                <div class="ef-list-meta" style="margin:0 0 4px;">Topic</div>
+                <div class="ef-card-title"><?= e((string) $act['topic_name']) ?></div>
+                <a class="ef-assess-link" href="practice.php#generate" style="display:inline-block;margin-top:8px;">Generate a new set on it</a>
+              </section>
+            <?php endif; ?>
+          </div>
+        </div>
+      </div>'''
+
+
+# ============================================================================
+# PLANS AND PRICING (learner), 3 December 2026
+#
+# The Subscription and Pricing revision: Free PHP 0, Student Premium PHP 49
+# (recommended), EduFlex Pro PHP 99, and Institutional through a school. Shows
+# the learner's own subscription (status, start, end, days left), every plan
+# with its price and features, a comparison table, and upgrade / downgrade
+# buttons.
+#
+# NO PAYMENT IS COLLECTED. With demonstration mode on, upgrading switches the
+# plan on for 30 days and every word on the way says no payment was taken or
+# confirmed. With it off, the button files a request for the team. Moving down
+# to Free always works. includes/subscription.php.
+#
+# Nothing here writes on render, and nothing calls a provider.
+# ============================================================================
+PRICING = '''<?php
+$uid       = (int) $user['user_id'];
+$sub       = subscription_for($uid);
+$plans     = plan_definitions();
+$demo      = subscription_demo_mode();
+$pending   = plan_request_pending($uid);
+$pricingOk = flash_get('pricing_ok');
+$pricingEr = flash_get('pricing_error');
+$current   = (string) $sub['effective'];
+$curOrder  = (int) $plans[$current]['sort_order'];
+$dateOf    = static fn($v): string => $v ? date('j F Y', strtotime((string) $v) ?: time()) : '';
+$cell      = static fn($v): string => $v === null ? 'Unlimited' : ((int) $v === 0 ? '&ndash;' : (string) (int) $v);
+?>
+      <div class="ef-content">
+
+        <div class="ef-page-head">
+          <div>
+            <h2>Plans and Pricing</h2>
+            <p>Start free. Upgrade only when you need more practice, and switch back whenever you like.</p>
+          </div>
+        </div>
+
+        <?php if ($pricingOk): ?><div class="ef-alert ef-alert-ok"><?= e((string) $pricingOk) ?></div><?php endif; ?>
+        <?php if ($pricingEr): ?><div class="ef-alert ef-alert-error"><?= e((string) $pricingEr) ?></div><?php endif; ?>
+
+        <?php if ($demo): ?>
+          <div class="ef-demo-banner" role="note">
+            <strong>Demonstration mode.</strong>
+            Payments are not processed in this version of EduFlex. Upgrading here switches the plan on
+            for <?= (int) SUBSCRIPTION_DEMO_DAYS ?> days so its features can be tried, and
+            <strong>no payment is taken or confirmed</strong>. Prices are the planned student pricing.
+          </div>
+        <?php else: ?>
+          <div class="ef-demo-banner ef-demo-banner-off" role="note">
+            Payments are not processed in this version of EduFlex. Choosing a paid plan sends a request,
+            and the EduFlex team switches it on. No payment is taken.
+          </div>
+        <?php endif; ?>
+
+        <section class="ef-card ef-card-lg ef-sub-status<?= $sub['expiring'] || $sub['lapsed'] ? ' is-warning' : '' ?>" id="current">
+          <div class="ef-sub-status-main">
+            <span class="ef-eyebrow">Your subscription</span>
+            <div class="ef-sub-status-plan">
+              <?= e($sub['label']) ?>
+              <span class="ef-band ef-band-<?= e($sub['lapsed'] ? 'weak' : subscription_status_band($sub['status'])) ?>">
+                <?= $sub['lapsed'] ? 'Ended' : e(subscription_status_label($sub['status'])) ?>
+              </span>
+              <?php if ($sub['activation'] === 'demo' && !$sub['lapsed']): ?>
+                <span class="ef-band ef-band-developing">Demonstration</span>
+              <?php endif; ?>
+            </div>
+            <?php if ($sub['lapsed']): ?>
+              <p class="ef-sub-status-note">This plan has ended, so you have the Free plan's features now. Everything you did is kept.</p>
+            <?php elseif ($sub['expiring']): ?>
+              <p class="ef-sub-status-note">
+                Ends <?= (int) $sub['days_left'] === 0 ? 'today' : 'in ' . (int) $sub['days_left'] . ' day' . ((int) $sub['days_left'] === 1 ? '' : 's') ?>.
+                After that you move to Free automatically and keep everything.
+              </p>
+            <?php endif; ?>
+          </div>
+          <dl class="ef-sub-status-facts">
+            <dt>Price</dt>
+            <dd><?= e($sub['price']) ?><?= $sub['plan'] === 'institutional' ? '' : ' / month' ?></dd>
+            <dt>Started</dt>
+            <dd><?= $sub['started_at'] ? e($dateOf($sub['started_at'])) : 'When you registered' ?></dd>
+            <dt>Ends</dt>
+            <dd>
+              <?php if ($sub['expires_at']): ?>
+                <?= e($dateOf($sub['expires_at'])) ?>
+                <?php if (!$sub['lapsed'] && $sub['days_left'] !== null): ?>
+                  <span class="ef-list-meta" style="margin:0;">(<?= (int) $sub['days_left'] ?> day<?= (int) $sub['days_left'] === 1 ? '' : 's' ?> left)</span>
+                <?php endif; ?>
+              <?php else: ?>
+                No end date
+              <?php endif; ?>
+            </dd>
+            <?php if ($sub['institution'] !== null): ?>
+              <dt>School</dt><dd><?= e($sub['institution']['name']) ?></dd>
+            <?php endif; ?>
+          </dl>
+        </section>
+
+        <div class="ef-price-grid">
+          <?php foreach ($plans as $key => $p): ?>
+            <?php
+              if (!$p['is_offered'] && $key !== $current) { continue; }
+              $isCurrent  = $key === $current;
+              $isRecommended = $key === SUBSCRIPTION_RECOMMENDED_PLAN;
+              $isUp       = (int) $p['sort_order'] > $curOrder;
+              $canRenew   = $isCurrent && $sub['expiring'] && in_array($key, SUBSCRIPTION_SELF_SERVICE_PLANS, true) && $demo;
+            ?>
+            <section class="ef-card ef-price-card<?= $isRecommended ? ' is-recommended' : '' ?><?= $isCurrent ? ' is-current' : '' ?>"
+                     data-plan="<?= e($key) ?>">
+              <?php if ($isRecommended): ?><span class="ef-price-ribbon">Recommended</span><?php endif; ?>
+              <div class="ef-price-name"><?= e((string) $p['label']) ?></div>
+              <div class="ef-price-amount">
+                <span class="ef-price-figure"><?= e(plan_price_label($key)) ?></span>
+                <?php if ($key !== 'institutional'): ?><span class="ef-price-per">/ month</span><?php endif; ?>
+              </div>
+              <p class="ef-price-summary"><?= e((string) $p['summary']) ?></p>
+              <ul class="ef-plan-includes ef-price-features">
+                <?php foreach (plan_features($p) as $feature): ?><li><?= e($feature) ?></li><?php endforeach; ?>
+              </ul>
+              <p class="ef-price-note"><?= e((string) $p['price_note']) ?></p>
+
+              <div class="ef-price-action">
+                <?php if ($isCurrent && !$canRenew): ?>
+                  <button class="ef-btn ef-btn-ghost ef-btn-block" type="button" disabled>Your current plan</button>
+                <?php elseif ($key === 'institutional'): ?>
+                  <a class="ef-btn ef-btn-ghost ef-btn-block" href="settings.php#your-plan">Request through your school</a>
+                <?php elseif ($key !== SUBSCRIPTION_DEFAULT_PLAN && !$demo && $pending !== null): ?>
+                  <button class="ef-btn ef-btn-ghost ef-btn-block" type="button" disabled>Request pending</button>
+                <?php else: ?>
+                  <?php
+                    if ($key === SUBSCRIPTION_DEFAULT_PLAN) {
+                        $label   = 'Switch to Free';
+                        $confirm = 'Switch to the Free plan now? Paid features stop straight away. '
+                                 . 'Your materials, answers and mastery are all kept.';
+                    } elseif (!$demo) {
+                        $label   = 'Request ' . $p['label'];
+                        $confirm = 'Send a request for ' . $p['label'] . '? The EduFlex team switches it on. No payment is taken.';
+                    } else {
+                        $label   = ($canRenew ? 'Renew' : ($isUp ? 'Upgrade' : 'Switch')) . ' (demo)';
+                        $confirm = 'Demonstration mode: no payment will be taken or confirmed. '
+                                 . $p['label'] . ' will be on for ' . SUBSCRIPTION_DEMO_DAYS . ' days so you can try it.';
+                    }
+                  ?>
+                  <form method="post" action="actions/subscription_change.php" data-confirm="<?= e($confirm) ?>" style="margin:0;">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="plan" value="<?= e($key) ?>">
+                    <button class="ef-btn <?= $isUp || $canRenew ? 'ef-btn-primary' : 'ef-btn-ghost' ?> ef-btn-block" type="submit">
+                      <?= e($label) ?>
+                    </button>
+                  </form>
+                <?php endif; ?>
+              </div>
+            </section>
+          <?php endforeach; ?>
+        </div>
+
+        <section class="ef-card ef-card-lg" style="margin-top:20px;" id="compare">
+          <div class="ef-card-title" style="margin-bottom:4px;">Compare plans</div>
+          <div class="ef-card-sub" style="margin-bottom:14px;">What each plan includes, side by side. These are the limits EduFlex enforces.</div>
+          <div style="overflow-x:auto;">
+            <table class="ef-table ef-compare-table">
+              <thead>
+                <tr>
+                  <th>Feature</th>
+                  <?php foreach ($plans as $key => $p): if (!$p['is_offered'] && $key !== $current) { continue; } ?>
+                    <th class="<?= $key === $current ? 'is-current' : '' ?>"><?= e((string) $p['label']) ?></th>
+                  <?php endforeach; ?>
+                </tr>
+              </thead>
+              <tbody>
+                <?php
+                  $rows = [
+                      ['Price per month', static fn($k, $p) => e(plan_price_label($k))],
+                      ['New AI question sets a day', static fn($k, $p) => $cell($p['daily_generations'])],
+                      ['New mock examinations a week', static fn($k, $p) => $cell($p['weekly_mock_exams'])],
+                      ['Multiple-choice and identification practice', static fn() => '&#10003;'],
+                      ['AI Learning Companion', static fn() => '&#10003;'],
+                      ['Mastery tracking and recommendations', static fn() => '&#10003;'],
+                      ['Advanced learning analytics', static fn($k, $p) => $p['advanced_analytics'] ? '&#10003;' : '&ndash;'],
+                      ['Personalised study plan', static fn($k, $p) => $p['study_plan'] ? '&#10003;' : '&ndash;'],
+                      ['Group learning through a school', static fn($k, $p) => $p['group_access'] ? '&#10003;' : '&ndash;'],
+                      ['Export and delete your data', static fn() => '&#10003;'],
+                  ];
+                ?>
+                <?php foreach ($rows as [$rowLabel, $value]): ?>
+                  <tr>
+                    <td><?= e($rowLabel) ?></td>
+                    <?php foreach ($plans as $key => $p): if (!$p['is_offered'] && $key !== $current) { continue; } ?>
+                      <td class="<?= $key === $current ? 'is-current' : '' ?>"><?= $value($key, $p) ?></td>
+                    <?php endforeach; ?>
+                  </tr>
+                <?php endforeach; ?>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="ef-card ef-card-lg ef-help-list" style="margin-top:20px;">
+          <div class="ef-card-title" style="margin-bottom:10px;">Questions about plans</div>
+          <details>
+            <summary>Is any money taken?</summary>
+            <p>No. This version of EduFlex has no payment system: no card, no e-wallet, no transfer.
+              The prices are the planned student pricing. Paid plans are switched on
+              <?= $demo ? 'in demonstration mode' : 'by the EduFlex team' ?>, and nothing is charged or confirmed.</p>
+          </details>
+          <details>
+            <summary>What happens when a plan ends?</summary>
+            <p>You move to the Free plan automatically, the moment the end date passes. Every material,
+              answer and mastery score is kept. You get a reminder <?= (int) SUBSCRIPTION_REMIND_DAYS ?> days before,
+              when you sign in.</p>
+          </details>
+          <details>
+            <summary>Can I go back to Free?</summary>
+            <p>Yes, any time, from this page. The change is immediate and nothing is deleted.</p>
+          </details>
+          <details>
+            <summary>Why is Student Premium recommended?</summary>
+            <p>It gives four times the daily questions of Free, weekly mock examinations, advanced
+              analytics and a study plan, which covers a normal semester of review. EduFlex Pro removes
+              the limits for heavy review seasons such as board exams.</p>
+          </details>
+        </section>
+
+        <p class="ef-legal-note" style="font-size:12px;margin-top:16px;"><?= e(subscription_cost_statement()) ?></p>
+      </div>'''
+
+
+# ============================================================================
+# PLANS AND INSTITUTIONS (admin)
+#
+# The business model the capstone panel recommended, managed by the EduFlex
+# team. Every plan's settings are edited here and saved to the `plan` table;
+# what a plan "includes" is computed from those same settings
+# (plan_features()), so this page's preview is what learners see. No payment:
+# plans are granted from a learner's account page. See subscription.php.
+# ============================================================================
+ADMIN_PLANS = '''<?php
+$ok           = flash_get('plans_ok');
+$err          = flash_get('plans_error');
+$ready        = plan_table_ready();
+$plans        = plan_definitions();
+$counts       = plan_subscriber_counts();
+$institutions = institution_list();
+$openId       = (int) ($_GET['institution'] ?? 0);
+$open         = $openId > 0 ? institution_get($openId) : null;
+$members      = $open !== null ? institution_members($openId) : [];
+$limitValue   = static fn($v): string => $v === null ? '' : (string) (int) $v;
+$pctOrDash    = static fn($v): string => $v === null ? '&ndash;' : round((float) $v) . '%';
+?>
+      <div class="ef-content">
+
+        <div class="ef-page-head">
+          <div>
+            <h2>Plans and Institutions</h2>
+            <p>The business model: what each plan includes, who is on it, and the partner schools</p>
+          </div>
+        </div>
+
+        <?php if ($ok): ?><div class="ef-alert ef-alert-ok"><?= e((string) $ok) ?></div><?php endif; ?>
+        <?php if ($err): ?><div class="ef-alert ef-alert-error"><?= e((string) $err) ?></div><?php endif; ?>
+        <?php if (!$ready): ?>
+          <div class="ef-alert ef-alert-error">
+            The plan tables are not installed on this database yet, so no limits apply and nothing
+            here can be saved. Run <code>php tools/migrate.php --apply</code>, or on shared hosting
+            run the 3 December section of <code>database/02_migrations.sql</code> in phpMyAdmin.
+          </div>
+        <?php endif; ?>
+
+        <div class="ef-stats" style="margin-bottom:20px;">
+          <?php foreach ($plans as $key => $p): ?>
+            <div class="ef-stat">
+              <div class="ef-stat-label"><?= e((string) $p['label']) ?></div>
+              <div class="ef-stat-value"><?= (int) ($counts[$key] ?? 0) ?></div>
+              <div class="ef-list-meta">learner<?= (int) ($counts[$key] ?? 0) === 1 ? '' : 's' ?></div>
+            </div>
+          <?php endforeach; ?>
+          <div class="ef-stat">
+            <div class="ef-stat-label">Institutions</div>
+            <div class="ef-stat-value"><?= count($institutions) ?></div>
+            <div class="ef-list-meta">partner schools</div>
+          </div>
+        </div>
+
+        <?php $demoOn = subscription_demo_mode(); ?>
+        <section class="ef-card ef-card-lg ef-demo-admin" id="demo-mode">
+          <div>
+            <div class="ef-card-title" style="margin-bottom:4px;">Demonstration mode
+              <span class="ef-band ef-band-<?= $demoOn ? 'developing' : 'none' ?>"><?= $demoOn ? 'On' : 'Off' ?></span>
+            </div>
+            <p class="ef-note" style="margin:0;">
+              Payments are not processed. <strong>On:</strong> learners can switch Student Premium or EduFlex Pro
+              on themselves for <?= (int) SUBSCRIPTION_DEMO_DAYS ?> days from Plans and Pricing, labelled as a
+              demonstration with no payment taken or confirmed. <strong>Off:</strong> those buttons send a plan
+              request for you to approve instead. Plans already active are not changed.
+            </p>
+          </div>
+          <form method="post" action="actions/admin_subscription_mode.php" style="margin:0;">
+            <?= csrf_field() ?>
+            <input type="hidden" name="demo_mode" value="<?= $demoOn ? '0' : '1' ?>">
+            <button class="ef-btn <?= $demoOn ? 'ef-btn-ghost' : 'ef-btn-primary' ?>" type="submit" <?= $ready ? '' : 'disabled' ?>>
+              <?= $demoOn ? 'Turn off' : 'Turn on' ?>
+            </button>
+          </form>
+        </section>
+
+        <p class="ef-note" style="margin:0 0 14px;">
+          <?= e(subscription_cost_statement()) ?>
+          Give a learner a plan from their page in Manage User Accounts.
+        </p>
+
+        <div class="ef-plan-admin-grid">
+          <?php foreach ($plans as $key => $p): ?>
+            <form class="ef-card ef-card-lg ef-plan-admin" id="plan-<?= e($key) ?>"
+                  method="post" action="actions/admin_plan_save.php">
+              <?= csrf_field() ?>
+              <input type="hidden" name="plan_key" value="<?= e($key) ?>">
+              <div class="ef-card-head" style="margin-bottom:10px;">
+                <div class="ef-card-title"><?= e((string) $p['label']) ?></div>
+                <span class="ef-band ef-band-<?= $p['is_offered'] ? 'mastered' : 'none' ?>">
+                  <?= $p['is_offered'] ? 'Offered' : 'Not offered' ?>
+                </span>
+              </div>
+
+              <div class="ef-field">
+                <label class="ef-label" for="label-<?= e($key) ?>">Name</label>
+                <input class="ef-input" id="label-<?= e($key) ?>" name="label" maxlength="40"
+                       value="<?= e((string) $p['label']) ?>" required>
+              </div>
+              <div class="ef-field">
+                <label class="ef-label" for="summary-<?= e($key) ?>">Description</label>
+                <textarea class="ef-input" id="summary-<?= e($key) ?>" name="summary" rows="3"
+                          maxlength="255" required><?= e((string) $p['summary']) ?></textarea>
+              </div>
+              <div class="ef-field">
+                <label class="ef-label" for="monthly-<?= e($key) ?>">Monthly price (&#8369;)</label>
+                <input class="ef-input" id="monthly-<?= e($key) ?>" name="price_monthly" inputmode="decimal"
+                       value="<?= e(rtrim(rtrim(number_format((float) $p['price_monthly'], 2, '.', ''), '0'), '.')) ?>"
+                       <?= $key === SUBSCRIPTION_DEFAULT_PLAN ? 'readonly' : '' ?>>
+              </div>
+              <div class="ef-field">
+                <label class="ef-label" for="price-<?= e($key) ?>">Price note</label>
+                <input class="ef-input" id="price-<?= e($key) ?>" name="price_note" maxlength="120"
+                       value="<?= e((string) $p['price_note']) ?>">
+              </div>
+              <div class="ef-plan-admin-limits">
+                <div class="ef-field">
+                  <label class="ef-label" for="gen-<?= e($key) ?>">AI question sets a day</label>
+                  <input class="ef-input" id="gen-<?= e($key) ?>" name="daily_generations"
+                         inputmode="numeric" placeholder="Unlimited"
+                         value="<?= e($limitValue($p['daily_generations'])) ?>">
+                </div>
+                <div class="ef-field">
+                  <label class="ef-label" for="exam-<?= e($key) ?>">New mock exams a week</label>
+                  <input class="ef-input" id="exam-<?= e($key) ?>" name="weekly_mock_exams"
+                         inputmode="numeric" placeholder="Unlimited"
+                         value="<?= e($limitValue($p['weekly_mock_exams'])) ?>">
+                </div>
+              </div>
+              <p class="ef-note" style="margin:-6px 0 12px;">Blank is unlimited. 0 means not included.</p>
+
+              <?php foreach ([
+                  'advanced_analytics' => 'Advanced learning analytics',
+                  'study_plan'         => 'Personalised study plan',
+                  'group_access'       => 'Group learning through an institution',
+                  'is_offered'         => 'Offered to learners',
+              ] as $flag => $flagLabel): ?>
+                <label class="ef-check" style="margin-bottom:6px;">
+                  <input type="checkbox" name="<?= $flag ?>" value="1" <?= $p[$flag] ? 'checked' : '' ?>
+                         <?= $flag === 'is_offered' && $key === SUBSCRIPTION_DEFAULT_PLAN ? 'disabled' : '' ?>>
+                  <span><?= e($flagLabel) ?></span>
+                </label>
+              <?php endforeach; ?>
+              <?php if ($key === SUBSCRIPTION_DEFAULT_PLAN): ?>
+                <input type="hidden" name="is_offered" value="1">
+              <?php endif; ?>
+
+              <div class="ef-plan-admin-preview">
+                <span class="ef-eyebrow">Learners see</span>
+                <ul class="ef-plan-includes">
+                  <?php foreach (plan_features($p) as $feature): ?><li><?= e($feature) ?></li><?php endforeach; ?>
+                </ul>
+              </div>
+
+              <button class="ef-btn ef-btn-primary ef-btn-block" type="submit" <?= $ready ? '' : 'disabled' ?>>
+                Save <?= e((string) $p['label']) ?>
+              </button>
+            </form>
+          <?php endforeach; ?>
+        </div>
+
+        <section class="ef-card ef-card-lg" id="institutions" style="margin-top:20px;">
+          <div class="ef-card-head">
+            <div>
+              <div class="ef-card-title">Institutional partners</div>
+              <div class="ef-card-sub">Schools whose students use EduFlex as a group, and how each group is doing</div>
+            </div>
+          </div>
+
+          <?php if (!$institutions): ?>
+            <p class="ef-note">No institutions yet. Add the first one below.</p>
+          <?php else: ?>
+            <div style="overflow-x:auto;">
+              <table class="ef-table">
+                <thead><tr>
+                  <th>Institution</th><th>Members</th><th>Active (30 days)</th>
+                  <th>Avg mastery</th><th>Avg score</th><th>Status</th><th></th>
+                </tr></thead>
+                <tbody>
+                <?php foreach ($institutions as $i): ?>
+                  <tr<?= (int) $i['institution_id'] === $openId ? ' class="is-selected"' : '' ?>>
+                    <td><strong><?= e((string) $i['name']) ?></strong>
+                      <?php if ($i['contact_name'] !== '' || $i['contact_email'] !== ''): ?>
+                        <div class="ef-list-meta" style="margin:0;">
+                          <?= e(trim($i['contact_name'] . ' ' . ($i['contact_email'] !== '' ? '(' . $i['contact_email'] . ')' : ''))) ?>
+                        </div>
+                      <?php endif; ?>
+                    </td>
+                    <td><?= (int) $i['members'] ?></td>
+                    <td><?= (int) $i['active_30d'] ?></td>
+                    <td><?= $pctOrDash($i['avg_mastery']) ?></td>
+                    <td><?= $pctOrDash($i['avg_score']) ?></td>
+                    <td><span class="ef-band ef-band-<?= (int) $i['is_active'] === 1 ? 'mastered' : 'none' ?>">
+                      <?= (int) $i['is_active'] === 1 ? 'Active' : 'Inactive' ?></span></td>
+                    <td><a class="ef-assess-link" href="admin_plans.php?institution=<?= (int) $i['institution_id'] ?>#institutions">Open</a></td>
+                  </tr>
+                <?php endforeach; ?>
+                </tbody>
+              </table>
+            </div>
+          <?php endif; ?>
+
+          <?php if ($open !== null): ?>
+            <div class="ef-plan-institution">
+              <div class="ef-card-head" style="margin-bottom:10px;">
+                <div class="ef-card-title"><?= e((string) $open['name']) ?>: learners</div>
+                <a class="ef-assess-link" href="admin_plans.php#institutions">Close</a>
+              </div>
+              <?php if (!$members): ?>
+                <p class="ef-note">
+                  No learners yet. Open a learner in Manage User Accounts and choose this
+                  institution in their Subscription card.
+                </p>
+              <?php else: ?>
+                <div style="overflow-x:auto;">
+                  <table class="ef-table">
+                    <thead><tr>
+                      <th>Learner</th><th>Plan</th><th>Topics</th><th>Avg mastery</th>
+                      <th>Attempts</th><th>Avg score</th><th>Last active</th>
+                    </tr></thead>
+                    <tbody>
+                    <?php foreach ($members as $m): ?>
+                      <tr>
+                        <td><a href="admin_user.php?id=<?= (int) $m['user_id'] ?>"><?= e((string) $m['full_name']) ?></a>
+                          <div class="ef-list-meta" style="margin:0;"><?= e((string) $m['email']) ?></div></td>
+                        <td><?= e((string) plan_definition((string) $m['plan_type'])['label']) ?></td>
+                        <td><?= (int) $m['topics'] ?></td>
+                        <td><?= $pctOrDash($m['avg_mastery']) ?></td>
+                        <td><?= (int) $m['attempts'] ?></td>
+                        <td><?= $pctOrDash($m['avg_score']) ?></td>
+                        <td><?= $m['last_active'] !== null ? e(date('j M Y', strtotime((string) $m['last_active']) ?: time())) : 'Never' ?></td>
+                      </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                  </table>
+                </div>
+              <?php endif; ?>
+
+              <form method="post" action="actions/admin_institution_save.php" class="ef-plan-inst-form">
+                <?= csrf_field() ?>
+                <input type="hidden" name="institution_id" value="<?= (int) $open['institution_id'] ?>">
+                <div class="ef-field"><label class="ef-label" for="inst-name">Name</label>
+                  <input class="ef-input" id="inst-name" name="name" maxlength="160" required value="<?= e((string) $open['name']) ?>"></div>
+                <div class="ef-field"><label class="ef-label" for="inst-contact">Contact person</label>
+                  <input class="ef-input" id="inst-contact" name="contact_name" maxlength="150" value="<?= e((string) $open['contact_name']) ?>"></div>
+                <div class="ef-field"><label class="ef-label" for="inst-email">Contact email</label>
+                  <input class="ef-input" id="inst-email" name="contact_email" type="email" maxlength="255" value="<?= e((string) $open['contact_email']) ?>"></div>
+                <label class="ef-check"><input type="checkbox" name="is_active" value="1" <?= (int) $open['is_active'] === 1 ? 'checked' : '' ?>>
+                  <span>Active (inactive keeps its members but takes no new ones)</span></label>
+                <button class="ef-btn ef-btn-ghost" type="submit" <?= $ready ? '' : 'disabled' ?>>Save institution</button>
+              </form>
+            </div>
+          <?php endif; ?>
+
+          <form method="post" action="actions/admin_institution_save.php" class="ef-plan-inst-form ef-plan-inst-new">
+            <?= csrf_field() ?>
+            <div class="ef-card-title" style="font-size:14px;">Add an institution</div>
+            <div class="ef-field"><label class="ef-label" for="new-inst-name">Name</label>
+              <input class="ef-input" id="new-inst-name" name="name" maxlength="160" required placeholder="e.g. University of Cebu"></div>
+            <div class="ef-field"><label class="ef-label" for="new-inst-contact">Contact person</label>
+              <input class="ef-input" id="new-inst-contact" name="contact_name" maxlength="150"></div>
+            <div class="ef-field"><label class="ef-label" for="new-inst-email">Contact email</label>
+              <input class="ef-input" id="new-inst-email" name="contact_email" type="email" maxlength="255"></div>
+            <button class="ef-btn ef-btn-primary" type="submit" <?= $ready ? '' : 'disabled' ?>>Add institution</button>
+          </form>
+        </section>
+      </div>'''
+
+
 PAGES = [
-    ("dashboard.php", "Dashboard",             "dashboard", DASHBOARD, STATS),
+    ("dashboard.php", "Dashboard",             "dashboard", DASHBOARD,
+     STATS + "\nrequire_once __DIR__ . '/../includes/subscription.php';"
+           + "\nrequire_once __DIR__ . '/../includes/analytics.php';"),
     ("companion.php", "AI Learning Companion", "companion", COMPANION,
      STATS + "\nrequire_once __DIR__ . '/../includes/resources.php';"
            + "\nrequire_once __DIR__ . '/../includes/topics.php';"
@@ -4269,10 +6018,19 @@ PAGES = [
      "require_once __DIR__ . '/../includes/topics.php';"),
     ("practice.php",  "Practice",              "practice",  PRACTICE,
      STATS + "\nrequire_once __DIR__ . '/../includes/questions.php';"
-           + "\nrequire_once __DIR__ . '/../includes/exams.php';"),
+           + "\nrequire_once __DIR__ . '/../includes/exams.php';"
+           + "\nrequire_once __DIR__ . '/../includes/assessments.php';"),
     ("practice_run.php", "Practice",           "practice",  PRACTICE_RUN,
      PRACTICE_RUN_REQUIRES),
-    ("growth.php",    "Growth Insights",       "growth",    GROWTH,    STATS),
+    # One set's score history; opening it never starts an attempt.
+    ("practice_set.php", "Practice",           "practice",  PRACTICE_SET,
+     PRACTICE_SET_REQUIRES),
+    # Plans and Pricing (3 December 2026), opened from the sidebar button.
+    ("pricing.php",      "Plans and Pricing",  "pricing",   PRICING,
+     "require_once __DIR__ . '/../includes/subscription.php';"),
+    ("growth.php",    "Growth Insights",       "growth",    GROWTH,
+     STATS + "\nrequire_once __DIR__ . '/../includes/subscription.php';"
+           + "\nrequire_once __DIR__ . '/../includes/analytics.php';"),
     ("scores.php",    "Monitor Scores",        "scores",    SCORES,    STATS),
     ("history.php",   "Review History",        "history",   HISTORY,   STATS),
     ("settings.php",  "Profile Settings",      "settings",  SETTINGS,
@@ -4321,6 +6079,12 @@ PAGES = [
     ("admin_settings.php", "Team Settings", "admin_settings", ADMIN_SETTINGS,
      "require_once __DIR__ . '/../includes/admin.php';\n"
      "require_once __DIR__ . '/../includes/avatar.php';\nadmin_require();"),
+    # The business model (3 December 2026): plan settings, subscriber counts,
+    # partner institutions and their group progress. Gated like every admin
+    # page, in the requires slot before any output.
+    ("admin_plans.php",    "Plans and Institutions", "admin_plans", ADMIN_PLANS,
+     "require_once __DIR__ . '/../includes/admin.php';\n"
+     "require_once __DIR__ . '/../includes/subscription.php';\nadmin_require();"),
 ]
 
 written = []

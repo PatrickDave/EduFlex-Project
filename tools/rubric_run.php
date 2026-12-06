@@ -34,6 +34,10 @@ require_once __DIR__ . '/../includes/questions.php';
 require_once __DIR__ . '/../includes/rubric.php';
 require_once __DIR__ . '/../includes/auth.php';
 
+/* A measurement of the AI's output must not stop halfway because the account
+   running it is on the Free plan's daily allowance. See subscription.php. */
+plan_enforcement(false);
+
 /* -------------------------------------------------------------------------
    Arguments
    ------------------------------------------------------------------------- */

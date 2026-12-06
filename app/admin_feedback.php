@@ -84,8 +84,9 @@ if (isset($_SESSION['_login_welcome'])) {
 $statusFilter = (string) ($_GET['status'] ?? '');
 $typeFilter   = '';
 
-$items  = admin_feedback($statusFilter);
-$counts = admin_type_counts();
+$items   = admin_feedback($statusFilter);
+$counts  = admin_type_counts();
+$ratings = support_rating_summary();
 $ok     = flash_get('admin_ok');
 $err    = flash_get('admin_error');
 
@@ -119,11 +120,43 @@ $keep = static function (string $status): string {
           <?php endforeach; ?>
         </div>
 
+        <?php /* The star ratings from the Support page's experience box.
+                 Counted from every rating ever given, whatever its status. */ ?>
+        <section class="ef-card ef-rating-summary">
+          <div class="ef-rating-avg">
+            <?php if ($ratings['average'] === null): ?>
+              <div class="ef-rating-avg-n">&ndash;</div>
+              <div class="ef-second" style="font-size:12.5px;">No ratings yet</div>
+            <?php else: ?>
+              <div class="ef-rating-avg-n">
+                <?= e(number_format((float) $ratings['average'], 1)) ?>
+                <span>/ <?= SUPPORT_RATING_MAX ?></span>
+              </div>
+              <?= support_stars_html((int) round((float) $ratings['average'])) ?>
+              <div class="ef-second" style="font-size:12.5px;">
+                from <?= (int) $ratings['count'] ?>
+                <?= (int) $ratings['count'] === 1 ? 'rating' : 'ratings' ?>
+              </div>
+            <?php endif; ?>
+          </div>
+          <div class="ef-rating-bars">
+            <?php for ($s = SUPPORT_RATING_MAX; $s >= 1; $s--):
+                    $n   = (int) $ratings['by_star'][$s];
+                    $pct = $ratings['count'] > 0 ? (int) round($n * 100 / $ratings['count']) : 0; ?>
+              <div class="ef-rating-bar">
+                <span class="ef-rating-bar-l"><?= $s ?> &#9733;</span>
+                <span class="ef-rating-bar-track"><span style="width:<?= $pct ?>%;"></span></span>
+                <span class="ef-rating-bar-n"><?= $n ?></span>
+              </div>
+            <?php endfor; ?>
+          </div>
+        </section>
+
         <div class="ef-admin-filters">
           <span class="ef-admin-filter-label">Status</span>
           <a class="ef-chip<?= $statusFilter === '' ? ' is-on' : '' ?>"
              href="<?= e($keep('')) ?>">All</a>
-          <?php foreach (SUPPORT_STATUSES as $code): ?>
+          <?php foreach (ADMIN_SHOWN_STATUSES as $code): ?>
             <a class="ef-chip<?= $statusFilter === $code ? ' is-on' : '' ?>"
                href="<?= e($keep($code)) ?>"><?= e(support_status_label($code)) ?></a>
           <?php endforeach; ?>

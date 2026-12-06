@@ -4229,3 +4229,509 @@ body.ef-entering .ef-greet-name {
   .ef-toast { animation: none; }
   .ef-toast.is-leaving { animation: ef-welcome-fade .2s linear forwards; }
 }
+
+/* --------------------------------------------------------------------------
+   22. THE TEAM'S BELL  (added 2 December 2026)
+   A <details> dropdown in the topbar, team accounts only. Lists the requests
+   admin_needs_reply() says are waiting. See partials/topbar.php.
+   -------------------------------------------------------------------------- */
+.ef-bell-menu { position: relative; }
+.ef-bell-menu > summary { list-style: none; }
+.ef-bell-menu > summary::-webkit-details-marker { display: none; }
+.ef-bell-menu[open] > summary { background: var(--ef-surface-subtle); color: var(--ef-primary); }
+.ef-bell-panel {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 60;
+  width: min(340px, calc(100vw - 32px));
+  background: var(--ef-surface);
+  border: 1px solid var(--ef-border);
+  border-radius: var(--ef-r-md);
+  box-shadow: var(--ef-shadow-md, 0 12px 32px rgba(15, 23, 42, .14));
+  overflow: hidden;
+}
+.ef-bell-panel-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 16px; border-bottom: 1px solid var(--ef-border);
+  font-size: 13.5px;
+}
+.ef-bell-panel-head span {
+  min-width: 22px; padding: 1px 8px; border-radius: var(--ef-r-pill);
+  background: var(--ef-surface-subtle); font-size: 12px; font-weight: 700;
+  text-align: center;
+}
+.ef-bell-list { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow-y: auto; }
+.ef-bell-list li + li { border-top: 1px solid var(--ef-border); }
+.ef-bell-list a {
+  display: block; padding: 11px 16px; color: var(--ef-text); text-decoration: none;
+}
+.ef-bell-list a:hover, .ef-bell-list a:focus-visible { background: var(--ef-surface-subtle); }
+.ef-bell-item-title {
+  display: block; font-size: 13.5px; font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ef-bell-item-meta { display: block; margin-top: 2px; font-size: 12px; color: var(--ef-text-2); }
+.ef-bell-empty { margin: 0; padding: 18px 16px; font-size: 13px; color: var(--ef-text-2); }
+.ef-bell-panel-foot {
+  display: block; padding: 11px 16px; border-top: 1px solid var(--ef-border);
+  font-size: 13px; font-weight: 600; color: var(--ef-primary); text-decoration: none;
+  text-align: center;
+}
+.ef-bell-panel-foot:hover { background: var(--ef-surface-subtle); }
+
+/* Dismissing from the team's bell (3 December 2026). Hides a request from the
+   bell only; see admin_bell_dismiss() and SCHEMA-NOTES.md section 12. */
+.ef-bell-panel-head { gap: 8px; }
+.ef-bell-panel-head strong { flex: 1; }
+.ef-bell-clear { margin: 0; }
+.ef-bell-clear button {
+  border: 0; background: none; padding: 2px 4px; cursor: pointer;
+  font: inherit; font-size: 12px; font-weight: 600; color: var(--ef-weak);
+}
+.ef-bell-clear button:hover, .ef-bell-clear button:focus-visible { text-decoration: underline; }
+.ef-bell-item { position: relative; }
+.ef-bell-item a { padding-right: 40px; }
+.ef-bell-dismiss { position: absolute; top: 8px; right: 8px; margin: 0; z-index: 1; }
+.ef-bell-dismiss button {
+  width: 26px; height: 26px; border: 0; border-radius: 50%;
+  background: none; cursor: pointer; color: var(--ef-text-2);
+  font-size: 18px; line-height: 1; padding: 0;
+}
+.ef-bell-dismiss button:hover, .ef-bell-dismiss button:focus-visible {
+  background: var(--ef-weak-bg); color: var(--ef-weak);
+}
+
+/* ==========================================================================
+   22. Star rating (Support page experience box, Manage Feedback)
+   Added 2 December 2026. The input is five radios in DOM order 1 to 5, so
+   the arrow keys move the right way. CSS cannot select a PREVIOUS sibling,
+   so it lights every star once one is checked and then dims the stars after
+   the checked one. Hover rules are deliberately more specific so a hover
+   preview wins over the current choice.
+   ========================================================================== */
+.ef-stars-field { border: 0; padding: 0; margin: 0 0 14px; min-width: 0; }
+.ef-stars-field legend { float: none; width: auto; padding: 0; font-size: inherit; }
+.ef-stars { display: inline-flex; gap: 4px; position: relative; }
+.ef-stars input {
+  position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none;
+}
+.ef-star {
+  font-size: 34px; line-height: 1; cursor: pointer; user-select: none;
+  color: var(--ef-border-input);
+  transition: color .12s ease, transform .12s ease;
+}
+.ef-stars:has(input:checked) .ef-star { color: var(--ef-developing); }
+.ef-stars input:checked + .ef-star ~ .ef-star { color: var(--ef-border-input); }
+.ef-stars:hover .ef-star.ef-star.ef-star { color: var(--ef-developing); }
+.ef-stars .ef-star:hover ~ .ef-star.ef-star.ef-star { color: var(--ef-border-input); }
+.ef-star:hover { transform: scale(1.12); }
+.ef-stars input:focus-visible + .ef-star {
+  outline: 2px solid var(--ef-primary); outline-offset: 2px; border-radius: 4px;
+}
+
+/* Read-only stars, from support_stars_html(). */
+.ef-stars-show { display: inline-flex; gap: 1px; vertical-align: -1px; margin-left: 4px; }
+.ef-stars-show > span { color: var(--ef-border-input); font-size: 15px; line-height: 1; }
+.ef-stars-show > span.is-on { color: var(--ef-developing); }
+
+/* The summary card on Manage Feedback. */
+.ef-rating-summary {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 24px;
+  margin-bottom: 18px;
+}
+.ef-rating-avg { min-width: 130px; }
+.ef-rating-avg-n { font-size: 34px; font-weight: 700; line-height: 1.1; color: var(--ef-text); }
+.ef-rating-avg-n span { font-size: 15px; font-weight: 600; color: var(--ef-text-muted); }
+.ef-rating-avg .ef-stars-show { margin: 4px 0 2px; }
+.ef-rating-bars { flex: 1 1 220px; display: grid; gap: 6px; }
+.ef-rating-bar { display: flex; align-items: center; gap: 10px; font-size: 12.5px; }
+.ef-rating-bar-l { width: 34px; color: var(--ef-text-2); white-space: nowrap; }
+.ef-rating-bar-n { width: 28px; text-align: right; color: var(--ef-text-2); }
+.ef-rating-bar-track {
+  flex: 1; height: 8px; border-radius: var(--ef-r-pill);
+  background: var(--ef-empty); overflow: hidden;
+}
+.ef-rating-bar-track > span {
+  display: block; height: 100%; background: var(--ef-developing);
+  border-radius: inherit;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ef-star { transition: none; }
+  .ef-star:hover { transform: none; }
+}
+
+/* ==========================================================================
+   23. ASSESSMENTS: IDENTIFICATION PRACTICE AND MOCK EXAMINATION
+   (added 3 December 2026, includes/assessments.php)
+
+   The three assessment cards on Practice, the paper runner (every question
+   on one page, one Submit), and its result screen. No transitions on .ef-btn
+   here, so section 17's button motion is untouched.
+   ========================================================================== */
+
+/* Practice: the three assessment cards */
+.ef-assess-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.ef-assess-card { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ef-assess-card .ef-card-title { margin: 2px 0 0; }
+.ef-assess-size { font-size: 12px; font-weight: 700; color: var(--ef-primary); }
+.ef-assess-blurb { font-size: 12.5px; line-height: 1.6; margin: 2px 0 10px; flex: 1; }
+.ef-assess-form .ef-label { margin-bottom: 4px; }
+.ef-assess-progress {
+  margin-top: 10px; max-height: 132px; overflow-y: auto;
+  padding: 8px 10px; border-radius: var(--ef-r-sm);
+  background: var(--ef-surface-subtle); font-size: 12px; color: var(--ef-text-2);
+}
+.ef-assess-progress p { margin: 0 0 4px; line-height: 1.5; }
+.ef-assess-progress p:last-child { margin-bottom: 0; }
+.ef-assess-error { color: var(--ef-weak); font-weight: 600; }
+.ef-assess-past { margin-top: 12px; border-top: 1px solid var(--ef-border); padding-top: 8px; }
+.ef-assess-past-row {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 5px 0; font-size: 12px;
+}
+.ef-assess-past-main { flex: 1; min-width: 0; color: var(--ef-text-2); }
+.ef-assess-link {
+  border: 0; background: none; padding: 0; cursor: pointer; font: inherit;
+  font-size: 12px; font-weight: 600; color: var(--ef-primary); text-decoration: none;
+}
+.ef-assess-link:hover, .ef-assess-link:focus-visible { text-decoration: underline; }
+
+/* The paper runner */
+.ef-runner-wide { max-width: 860px; }
+.ef-paper-bar {
+  position: sticky; top: calc(var(--ef-topbar-h, 64px) + 8px); z-index: 5;
+  display: flex; align-items: center; gap: 14px;
+  padding: 10px 14px; margin-bottom: 14px;
+  background: var(--ef-surface); border: 1px solid var(--ef-border);
+  border-radius: var(--ef-r-md); box-shadow: var(--ef-shadow-sm);
+}
+.ef-paper-bar-text { font-size: 12.5px; white-space: nowrap; color: var(--ef-text-2); }
+.ef-paper-q { border: 1px solid var(--ef-border); margin: 0 0 14px; padding: 16px 18px; min-width: 0; }
+.ef-paper-q[disabled] { opacity: .7; }
+.ef-paper-q-meta { display: flex; align-items: center; gap: 8px; padding: 0; margin-bottom: 8px; width: 100%; }
+.ef-paper-num {
+  min-width: 26px; height: 26px; padding: 0 6px; border-radius: var(--ef-r-pill);
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--ef-primary); color: var(--ef-on-primary); font-size: 12px; font-weight: 700;
+}
+.ef-paper-type {
+  font-size: 11px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase;
+  color: var(--ef-text-2);
+}
+.ef-paper-options { display: grid; gap: 8px; margin-top: 10px; }
+.ef-paper-opt {
+  display: flex; align-items: flex-start; gap: 10px; cursor: pointer;
+  padding: 10px 12px; border: 1px solid var(--ef-border); border-radius: var(--ef-r-sm);
+  font-size: 13.5px; line-height: 1.5;
+}
+.ef-paper-opt:hover { background: var(--ef-surface-subtle); }
+.ef-paper-opt input { position: absolute; opacity: 0; pointer-events: none; }
+.ef-paper-opt:has(input:checked) { border-color: var(--ef-primary); background: var(--ef-surface-sky); }
+.ef-paper-opt:has(input:checked) .ef-option-key { background: var(--ef-primary); color: var(--ef-on-primary); }
+.ef-paper-opt:has(input:focus-visible) { outline: 2px solid var(--ef-primary); outline-offset: 2px; }
+.ef-paper-text { max-width: 420px; }
+
+/* The result */
+.ef-paper-score { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
+.ef-paper-score .ef-score-ring { margin: 0; }
+.ef-paper-score-main { flex: 1; min-width: 220px; }
+.ef-paper-score-line { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
+.ef-paper-stats { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+.ef-paper-improve {
+  padding: 10px 12px; margin-bottom: 14px; border-radius: var(--ef-r-sm);
+  background: var(--ef-weak-bg); font-size: 12.5px; line-height: 1.6;
+}
+.ef-paper-improve-ok { background: var(--ef-mastered-bg); }
+.ef-paper-review { border-left: 3px solid transparent; padding-left: 12px; }
+.ef-paper-review.is-right { border-left-color: var(--ef-mastered); }
+.ef-paper-review.is-wrong { border-left-color: var(--ef-weak); }
+.ef-paper-opts { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.ef-paper-opts li {
+  display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap;
+  padding: 7px 10px; border-radius: var(--ef-r-sm); font-size: 13px;
+  border: 1px solid var(--ef-border);
+}
+.ef-paper-opts li.is-key { border-color: var(--ef-mastered); background: var(--ef-mastered-bg); }
+.ef-paper-opts li.is-key .ef-option-key { background: var(--ef-mastered); color: #fff; }
+.ef-paper-opts li.is-chosen-wrong { border-color: var(--ef-weak); background: var(--ef-weak-bg); }
+.ef-paper-opts li.is-chosen-wrong .ef-option-key { background: var(--ef-weak); color: #fff; }
+.ef-paper-tag {
+  margin-left: auto; font-size: 11px; font-weight: 700; color: var(--ef-mastered);
+  white-space: nowrap;
+}
+.ef-paper-tag-you { color: var(--ef-text-2); }
+/* Both tags on one option: only the first is pushed right, the second sits beside it. */
+.ef-paper-tag + .ef-paper-tag { margin-left: 10px; }
+.ef-paper-how { font-size: 12px; color: var(--ef-text-2); }
+.ef-paper-explain {
+  margin-top: 8px; padding: 8px 10px; border-radius: var(--ef-r-sm);
+  background: var(--ef-surface-subtle); font-size: 12.5px; line-height: 1.6;
+}
+.ef-paper-explain.is-emphasis { background: var(--ef-surface-sky); }
+
+@media (max-width: 1100px) {
+  .ef-assess-grid { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 860px) {
+  .ef-assess-grid { grid-template-columns: 1fr; }
+  .ef-paper-bar { top: calc(var(--ef-topbar-h, 64px) + 4px); gap: 10px; padding: 8px 10px; }
+  .ef-paper-q { padding: 14px; }
+  .ef-paper-text { max-width: none; }
+}
+@media (max-width: 480px) {
+  .ef-paper-bar .ef-runner-bar { display: none; }
+  .ef-paper-bar { justify-content: space-between; }
+}
+
+/* ==========================================================================
+   24. PLANS: THE BUSINESS MODEL  (added 3 December 2026)
+
+   Plans and Institutions (admin), the learner's plan card on Settings, the
+   locked Premium cards, advanced analytics on Growth Insights and the study
+   plan on the dashboard. includes/subscription.php and includes/analytics.php.
+   No transitions on .ef-btn, so section 17 is untouched.
+   ========================================================================== */
+
+.ef-fill-none { background: var(--ef-text-muted); }
+
+/* Admin: the three plan forms */
+.ef-plan-admin-grid {
+  display: grid;
+  /* Four plans since the pricing revision; as many columns as fit. */
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+}
+.ef-plan-admin { display: flex; flex-direction: column; min-width: 0; }
+.ef-plan-admin .ef-field { margin-bottom: 12px; }
+.ef-plan-admin textarea { resize: vertical; }
+/* align-items: end, so the inputs line up even when one label wraps. */
+.ef-plan-admin-limits { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: end; }
+.ef-plan-admin-preview {
+  margin: 12px 0 14px; padding: 12px; flex: 1;
+  border-radius: var(--ef-r-sm); background: var(--ef-surface-subtle);
+}
+.ef-plan-admin-preview .ef-plan-includes { margin-top: 8px; }
+.ef-table tr.is-selected td { background: var(--ef-surface-sky); }
+.ef-plan-institution {
+  margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--ef-border);
+}
+.ef-plan-inst-form {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 12px;
+  align-items: end; margin-top: 16px;
+}
+.ef-plan-inst-form .ef-card-title,
+.ef-plan-inst-form .ef-check { grid-column: 1 / -1; margin-bottom: 10px; }
+.ef-plan-inst-form .ef-btn { grid-column: 1 / -1; justify-self: start; }
+.ef-plan-inst-new { padding-top: 16px; border-top: 1px solid var(--ef-border); }
+
+/* Learner: allowances and locked Premium cards */
+.ef-plan-usage {
+  margin-top: 12px; padding: 10px 12px; border-radius: var(--ef-r-sm);
+  background: var(--ef-surface-sky); font-size: 12px; line-height: 1.6;
+}
+.ef-plan-usage p { margin: 0; }
+.ef-plan-locked {
+  padding: 14px 16px; border-radius: var(--ef-r-sm);
+  border: 1px dashed var(--ef-border); background: var(--ef-surface-subtle);
+  font-size: 12.5px; line-height: 1.6;
+}
+.ef-plan-locked p { margin: 0 0 6px; }
+.ef-plan-locked p:last-child { margin: 0; }
+.ef-assess-allow {
+  margin: -4px 0 8px; font-size: 11.5px; font-weight: 600; color: var(--ef-text-2);
+}
+
+/* Advanced analytics */
+.ef-analytics-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
+.ef-analytics .ef-mastery { margin-bottom: 12px; }
+.ef-analytics .ef-track { margin: 4px 0; }
+.ef-analytics-exams {
+  display: flex; align-items: flex-end; gap: 8px; height: 150px;
+  padding-bottom: 4px; overflow-x: auto;
+}
+.ef-analytics-exam {
+  flex: 0 0 34px; height: 100%; display: flex; flex-direction: column;
+  justify-content: flex-end; align-items: center; gap: 3px; font-size: 11px;
+}
+.ef-analytics-bar { display: block; width: 100%; border-radius: 4px 4px 0 0; min-height: 4px; }
+.ef-analytics-score { font-weight: 700; }
+
+/* Dashboard study plan */
+.ef-study-step { align-items: center; }
+
+@media (max-width: 860px) {
+  .ef-plan-admin-grid,
+  .ef-analytics-grid,
+  .ef-plan-inst-form { grid-template-columns: 1fr; }
+}
+
+/* Plan requests (3 December 2026): the Request form on Settings and the
+   Approve card on the team's conversation page. Section 24 continued. */
+.ef-plan-request { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--ef-border); }
+.ef-plan-request p { font-size: 12.5px; line-height: 1.6; margin: 6px 0 10px; }
+.ef-plan-request form { margin-top: 8px; }
+.ef-plan-request .ef-field { margin-bottom: 10px; }
+.ef-plan-request-options { display: grid; gap: 8px; margin-bottom: 12px; }
+.ef-plan-request-option {
+  display: flex; align-items: flex-start; gap: 10px; cursor: pointer;
+  padding: 10px 12px; border: 1px solid var(--ef-border); border-radius: var(--ef-r-sm);
+  font-size: 13px;
+}
+.ef-plan-request-option input { margin-top: 3px; accent-color: var(--ef-primary); }
+.ef-plan-request-option:has(input:checked) { border-color: var(--ef-primary); background: var(--ef-surface-sky); }
+.ef-plan-approve { border: 1px solid var(--ef-primary); }
+.ef-plan-approve .ef-thread-facts { margin-bottom: 14px; }
+.ef-plan-approve-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+@media (max-width: 860px) { .ef-plan-approve-grid { grid-template-columns: 1fr; } }
+
+/* ==========================================================================
+   25. PRACTICE SET SCORE HISTORY  (added 3 December 2026)
+   The score and trend on each Practice list row, the set's own page
+   (practice_set.php), and the comparison line on a result.
+   ========================================================================== */
+
+.ef-set-score { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 104px; }
+.ef-trend { font-size: 11px; font-weight: 700; white-space: nowrap; }
+.ef-trend-improved { color: var(--ef-mastered); }
+.ef-trend-declined { color: var(--ef-weak); }
+.ef-trend-same, .ef-trend-first { color: var(--ef-text-2); }
+.ef-trend-improved::before { content: "\25B2 "; }
+.ef-trend-declined::before { content: "\25BC "; }
+
+.ef-text-mastered   { color: var(--ef-mastered); }
+.ef-text-developing { color: var(--ef-developing); }
+.ef-text-weak       { color: var(--ef-weak); }
+
+.ef-set-summary { display: flex; flex-wrap: wrap; gap: 18px 28px; align-items: flex-start; }
+.ef-set-latest { min-width: 200px; }
+.ef-set-big { font-size: 44px; font-weight: 800; line-height: 1.1; margin: 4px 0; }
+.ef-set-none { font-size: 24px; font-weight: 800; margin: 6px 0 8px; color: var(--ef-text-2); }
+.ef-set-line { font-size: 13px; color: var(--ef-text-2); margin: 0; }
+.ef-set-compare {
+  flex: 1; min-width: 260px;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+}
+.ef-set-compare .ef-stat-value { font-size: 18px; }
+.ef-set-actions { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 10px; }
+
+.ef-set-chart {
+  display: flex; align-items: flex-end; gap: 10px; height: 140px;
+  margin-bottom: 14px; padding-bottom: 4px; overflow-x: auto;
+}
+.ef-set-chart-col {
+  flex: 0 0 38px; height: 100%; display: flex; flex-direction: column;
+  justify-content: flex-end; align-items: center; gap: 3px;
+}
+.ef-set-chart-bar { display: block; width: 100%; border-radius: 4px 4px 0 0; min-height: 4px; }
+.ef-set-chart-val { font-size: 11px; font-weight: 700; }
+
+.ef-set-result-compare {
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 10px;
+  margin-top: 10px; padding: 8px 12px; border-radius: var(--ef-r-sm);
+  background: var(--ef-surface-subtle); font-size: 12.5px;
+}
+
+@media (max-width: 860px) {
+  .ef-set-compare { grid-template-columns: 1fr 1fr 1fr; min-width: 0; }
+  .ef-set-row { flex-wrap: wrap; }
+  .ef-set-score { align-items: flex-start; min-width: 0; }
+}
+@media (max-width: 480px) {
+  .ef-set-compare { grid-template-columns: 1fr; }
+}
+
+/* ==========================================================================
+   26. PLANS AND PRICING  (added 3 December 2026)
+   The sidebar button, the pricing page, the dashboard plan strip and the
+   demonstration-mode card on Plans and Institutions. includes/subscription.php.
+   No transitions on .ef-btn, so section 17 is untouched.
+   ========================================================================== */
+
+/* Sidebar button, above New Practice Session */
+.ef-pricing-link {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  margin-bottom: 8px; text-decoration: none;
+}
+.ef-pricing-link.is-active { border-color: var(--ef-primary); color: var(--ef-primary); background: var(--ef-surface-sky); }
+
+/* Demonstration banner */
+.ef-demo-banner {
+  margin-bottom: 18px; padding: 12px 16px; border-radius: var(--ef-r-md);
+  border: 1px dashed var(--ef-developing); background: var(--ef-developing-bg);
+  font-size: 13px; line-height: 1.6;
+}
+.ef-demo-banner-off { border-color: var(--ef-border); background: var(--ef-surface-subtle); }
+
+/* The learner's own subscription */
+.ef-sub-status { display: flex; flex-wrap: wrap; gap: 16px 32px; align-items: flex-start; margin-bottom: 20px; }
+.ef-sub-status.is-warning { border: 1px solid var(--ef-developing); }
+.ef-sub-status-main { flex: 1; min-width: 220px; }
+.ef-sub-status-plan { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 22px; font-weight: 800; margin-top: 4px; }
+.ef-sub-status-note { margin: 8px 0 0; font-size: 12.5px; color: var(--ef-text-2); line-height: 1.6; }
+.ef-sub-status-facts {
+  display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0; font-size: 13px;
+}
+.ef-sub-status-facts dt { color: var(--ef-text-2); }
+.ef-sub-status-facts dd { margin: 0; font-weight: 600; }
+
+/* Plan cards */
+.ef-price-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px;
+  align-items: stretch;
+}
+.ef-price-card {
+  position: relative; display: flex; flex-direction: column; min-width: 0;
+  padding: 22px 20px; border: 1px solid var(--ef-border);
+}
+.ef-price-card.is-recommended { border: 2px solid var(--ef-primary); box-shadow: var(--ef-shadow-md); }
+.ef-price-card.is-current { background: var(--ef-surface-sky); }
+.ef-price-ribbon {
+  position: absolute; top: -11px; left: 50%; transform: translateX(-50%);
+  padding: 3px 12px; border-radius: var(--ef-r-pill);
+  background: var(--ef-primary); color: var(--ef-on-primary);
+  font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; white-space: nowrap;
+}
+.ef-price-name { font-size: 16px; font-weight: 700; }
+.ef-price-amount { display: flex; align-items: baseline; gap: 4px; margin: 8px 0 4px; }
+.ef-price-figure { font-size: 34px; font-weight: 800; line-height: 1.1; }
+.ef-price-per { font-size: 13px; color: var(--ef-text-2); }
+.ef-price-summary { font-size: 12.5px; line-height: 1.6; color: var(--ef-text-2); margin: 4px 0 12px; }
+.ef-price-features { flex: 1; }
+.ef-price-note { font-size: 11.5px; color: var(--ef-text-2); margin: 12px 0; }
+.ef-price-action { margin-top: auto; }
+
+/* Comparison table */
+.ef-compare-table th, .ef-compare-table td { text-align: center; }
+.ef-compare-table th:first-child, .ef-compare-table td:first-child { text-align: left; }
+.ef-compare-table .is-current { background: var(--ef-surface-sky); }
+
+/* The questions at the foot of the pricing page */
+.ef-help-list details { border-top: 1px solid var(--ef-border); padding: 10px 0; }
+.ef-help-list details:first-of-type { border-top: 0; }
+.ef-help-list summary { cursor: pointer; font-weight: 600; font-size: 13.5px; }
+.ef-help-list details p { margin: 8px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--ef-text-2); }
+
+/* Dashboard plan strip */
+.ef-plan-strip {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+  margin-bottom: 16px; padding: 10px 14px; border-radius: var(--ef-r-md);
+  border: 1px solid var(--ef-border); background: var(--ef-surface); font-size: 13px;
+}
+.ef-plan-strip.is-warning { border-color: var(--ef-developing); background: var(--ef-developing-bg); }
+.ef-plan-strip-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--ef-text-2); }
+.ef-plan-strip-detail { flex: 1; min-width: 180px; color: var(--ef-text-2); }
+.ef-plan-strip-link { font-weight: 600; color: var(--ef-primary); text-decoration: none; }
+.ef-plan-strip-link:hover { text-decoration: underline; }
+
+/* Admin: demonstration mode switch */
+.ef-demo-admin { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.ef-demo-admin .ef-band { margin-left: 6px; vertical-align: middle; }
+
+@media (max-width: 860px) {
+  .ef-demo-admin { flex-direction: column; align-items: flex-start; }
+  .ef-price-figure { font-size: 30px; }
+}

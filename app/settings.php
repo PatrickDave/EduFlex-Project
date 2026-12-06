@@ -99,6 +99,11 @@ $emailVerified = $emailSecurityEnabled && verification_user($uid)['email_verifie
 
 $hasAvatar = avatar_has($uid);
 $plan      = subscription_for($uid);
+/* Plan requests (3 December 2026): how a learner asks for Premium or
+   Institutional. Nothing is paid; the request goes to the team's queue. */
+$planPending = plan_request_pending($uid);
+$planReqOk   = flash_get('plan_request_ok');
+$planReqErr  = flash_get('plan_request_error');
 ?>
       <div class="ef-content">
 
@@ -346,15 +351,14 @@ $plan      = subscription_for($uid);
 
           <div class="ef-col-fixed-360 ef-stack">
             <?php
-            /* Account and Access Management 5: Manage Subscription. The
-               subscription row has existed since registration; this is the
-               first thing that reads it. There is nothing to buy, so the card
-               states the plan, what it includes, and that EduFlex will never
-               ask for money. The premium tier is shown as designed and
-               unavailable because the Chapter III data dictionary defines
-               plan_type as "free or premium"; see includes/subscription.php. */
+            /* Account and Access Management 5: Manage Subscription. Since
+               3 December 2026 the business model the panel recommended: Free,
+               Premium and Institutional, granted by the EduFlex team with no
+               payment. The card states the plan, what it includes, what is
+               left of its allowances, and the other plans for comparison;
+               see includes/subscription.php. */
             ?>
-            <section class="ef-card ef-card-lg">
+            <section class="ef-card ef-card-lg" id="your-plan">
               <div class="ef-card-head" style="margin-bottom:6px;">
                 <div class="ef-card-title">Your plan</div>
                 <span class="ef-band ef-band-<?= e(subscription_status_band($plan['status'])) ?>">
@@ -364,6 +368,21 @@ $plan      = subscription_for($uid);
               <div class="ef-card-sub" style="margin-bottom:14px;">
                 <?= e(subscription_since($plan)) ?>
               </div>
+
+              <?php if ($plan['lapsed']): ?>
+                <div class="ef-alert ef-alert-error" style="font-size:12.5px;">
+                  This plan is <?= e(strtolower(subscription_status_label($plan['status']))) ?>
+                  <?= $plan['status'] === 'active' ? '(its end date has passed)' : '' ?>,
+                  so the Free plan's settings apply until the EduFlex team renews it.
+                </div>
+              <?php endif; ?>
+
+              <?php if ($plan['institution'] !== null): ?>
+                <p class="ef-second" style="font-size:12.5px;margin-bottom:10px;">
+                  Through <strong><?= e($plan['institution']['name']) ?></strong>. The EduFlex team
+                  can see your progress summary alongside the rest of your institution's group.
+                </p>
+              <?php endif; ?>
 
               <p class="ef-second" style="font-size:12.5px;line-height:1.6;margin-bottom:12px;">
                 <?= e($plan['summary']) ?>
@@ -375,18 +394,90 @@ $plan      = subscription_for($uid);
                 <?php endforeach; ?>
               </ul>
 
-              <?php foreach (SUBSCRIPTION_PLANS as $key => $other): ?>
-                <?php if ($key === $plan['plan'] || $other['available']) { continue; } ?>
+              <?php $allow = plan_allowance_lines($uid); ?>
+              <?php if ($allow['generations'] !== null || $allow['mock_exams'] !== null): ?>
+                <div class="ef-plan-usage">
+                  <?php foreach ($allow as $line): if ($line === null) { continue; } ?>
+                    <p><?= e($line) ?></p>
+                  <?php endforeach; ?>
+                </div>
+              <?php endif; ?>
+
+              <?php
+              /* The other plans, for comparison. Each list is computed from the
+                 same settings that are enforced, so it cannot promise more
+                 than the plan does. There is no Buy button: plans are granted
+                 by the EduFlex team, and subscription_cost_statement() says so. */
+              ?>
+              <?php foreach (plan_definitions() as $key => $other): ?>
+                <?php if ($key === $plan['plan']) { continue; } ?>
                 <div class="ef-plan-future">
-                  <span class="ef-eyebrow"><?= e($other['label']) ?> &middot; not available</span>
-                  <p><?= e($other['summary']) ?></p>
+                  <span class="ef-eyebrow"><?= e((string) $other['label']) ?><?= $other['is_offered'] ? '' : ' &middot; not offered' ?></span>
+                  <p><?= e((string) $other['summary']) ?></p>
                   <ul class="ef-plan-includes ef-plan-includes-muted">
-                    <?php foreach ($other['includes'] as $feature): ?>
+                    <?php foreach (plan_features($other) as $feature): ?>
                       <li><?= e($feature) ?></li>
                     <?php endforeach; ?>
                   </ul>
+                  <?php if ((string) $other['price_note'] !== ''): ?>
+                    <p class="ef-list-meta" style="margin-top:6px;"><?= e((string) $other['price_note']) ?></p>
+                  <?php endif; ?>
                 </div>
               <?php endforeach; ?>
+
+              <?php
+              /* Requesting a plan. The learner's way to "subscribe": no payment,
+                 so the request goes to the team's support queue and is approved
+                 there. Offered for every plan they are not already on. */
+              $requestable = array_filter(plan_definitions(), static fn(array $p, string $k): bool =>
+                  $k !== SUBSCRIPTION_DEFAULT_PLAN && $k !== $plan['effective'] && $p['is_offered'],
+                  ARRAY_FILTER_USE_BOTH);
+              ?>
+              <div class="ef-plan-request">
+                <?php if ($planReqOk): ?><div class="ef-alert ef-alert-ok"><?= e((string) $planReqOk) ?></div><?php endif; ?>
+                <?php if ($planReqErr): ?><div class="ef-alert ef-alert-error"><?= e((string) $planReqErr) ?></div><?php endif; ?>
+
+                <?php if ($planPending !== null): ?>
+                  <span class="ef-eyebrow">Request pending</span>
+                  <p>
+                    You asked for <strong><?= e((string) plan_definition((string) $planPending['plan'])['label']) ?></strong>
+                    <?= $planPending['school'] !== '' ? 'through ' . e((string) $planPending['school']) : '' ?>
+                    on <?= e(date('j F Y', strtotime((string) $planPending['created_at']) ?: time())) ?>.
+                    The team answers on your Support page, and you will get a notification.
+                  </p>
+                  <a class="ef-btn ef-btn-ghost ef-btn-sm" href="support_thread.php?id=<?= (int) $planPending['request_id'] ?>">View your request</a>
+                <?php elseif ($requestable): ?>
+                  <span class="ef-eyebrow">Request a plan</span>
+                  <form method="post" action="actions/plan_request.php" data-plan-request>
+                    <?= csrf_field() ?>
+                    <div class="ef-plan-request-options">
+                      <?php $first = true; foreach ($requestable as $key => $p): ?>
+                        <label class="ef-plan-request-option">
+                          <input type="radio" name="plan" value="<?= e($key) ?>" <?= $first ? 'checked' : '' ?>>
+                          <span><strong><?= e((string) $p['label']) ?></strong>
+                            <span class="ef-list-meta" style="display:block;margin:0;"><?= e((string) $p['price_note']) ?></span></span>
+                        </label>
+                      <?php $first = false; endforeach; ?>
+                    </div>
+                    <?php if (isset($requestable['institutional'])): ?>
+                      <div class="ef-field" data-school-field>
+                        <label class="ef-label" for="plan-school">School or institution <span class="ef-list-meta">(Institutional only)</span></label>
+                        <input class="ef-input" id="plan-school" name="school" maxlength="160" placeholder="e.g. University of Cebu">
+                      </div>
+                    <?php endif; ?>
+                    <div class="ef-field">
+                      <label class="ef-label" for="plan-note">Note to the team <span class="ef-list-meta">(optional)</span></label>
+                      <textarea class="ef-input" id="plan-note" name="note" rows="2" maxlength="1000"
+                                placeholder="e.g. I am preparing for the board exam in March"></textarea>
+                    </div>
+                    <button class="ef-btn ef-btn-primary ef-btn-block" type="submit">Send request</button>
+                  </form>
+                <?php endif; ?>
+              </div>
+
+              <a class="ef-btn ef-btn-ghost ef-btn-block" href="pricing.php" style="margin-top:12px;">
+                See Plans and Pricing
+              </a>
 
               <p class="ef-legal-note" style="font-size:12px;margin-top:14px;">
                 <?= e(subscription_cost_statement()) ?>

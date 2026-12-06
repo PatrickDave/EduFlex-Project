@@ -529,6 +529,10 @@ final class MockProvider implements AiProvider
         $payload = match (true) {
             str_contains($systemPrompt, 'multiple-choice practice questions')
                 => $this->fakeQuestions($content, $userPrompt),
+            str_contains($systemPrompt, 'You write a question bank')
+                => $this->fakeBank($content, $userPrompt),
+            str_contains($systemPrompt, 'typed answers to identification questions')
+                => $this->fakeCheck($userPrompt),
             str_contains($systemPrompt, 'study companion')
                 => $this->fakeChat($content, $userPrompt),
             default
@@ -690,6 +694,87 @@ final class MockProvider implements AiProvider
         }
 
         return ['questions' => $questions];
+    }
+
+    /**
+     * A question bank that passes validation in both formats, so Identification
+     * Practice and the Mock Examination can be demonstrated with no API key.
+     *
+     * Every question names a running number so that two calls on the same
+     * topic produce different text, the way a model's would; without it the
+     * repeat filter would throw the second call's output away.
+     *
+     * @return array{multiple_choice:list<array<string,mixed>>, identification:list<array<string,mixed>>}
+     */
+    private function fakeBank(string $content, string $userPrompt): array
+    {
+        static $serial = 0;
+
+        $mc = preg_match('/Number of multiple choice questions: (\d+)/', $userPrompt, $m) ? (int) $m[1] : 0;
+        $id = preg_match('/Number of identification questions: (\d+)/', $userPrompt, $m) ? (int) $m[1] : 0;
+        $topic = preg_match('/^Topic: (.+)$/m', $userPrompt, $m) ? trim($m[1]) : 'the topic';
+
+        // Single words from the passages make plausible identification keys.
+        preg_match_all('/\b[A-Za-z]{6,}\b/', $content, $w);
+        $words = array_values(array_unique(array_map('strtolower', $w[0] ?? [])));
+        if ($words === []) {
+            $words = ['concept'];
+        }
+
+        $multiple = [];
+        for ($i = 0; $i < $mc; $i++) {
+            $n = ++$serial;
+            $correct = 'Fact ' . $n . ' about ' . $topic;
+            $multiple[] = [
+                'question'    => 'Item ' . $n . ': which statement about ' . $topic . ' is correct?',
+                'options'     => [$correct, 'Wrong idea ' . $n . 'a', 'Wrong idea ' . $n . 'b', 'Wrong idea ' . $n . 'c'],
+                'answer'      => $correct,
+                'explanation' => 'The material states fact ' . $n . ' directly.',
+            ];
+        }
+
+        $ident = [];
+        for ($i = 0; $i < $id; $i++) {
+            $n = ++$serial;
+            $key = 'term' . $n . ' ' . $words[$i % count($words)];
+            $ident[] = [
+                'question'    => 'Item ' . $n . ': name the term the material uses for idea number ' . $n . ' in ' . $topic . '.',
+                'answer'      => $key,
+                'accepted'    => ['T' . $n . ' ' . $words[$i % count($words)]],
+                'explanation' => 'The material names it ' . $key . '.',
+            ];
+        }
+
+        return ['multiple_choice' => $multiple, 'identification' => $ident];
+    }
+
+    /**
+     * A stand-in for the answer checker. Accepts an answer that contains the
+     * expected one or is contained by it, which is enough to exercise the path
+     * without pretending to judge meaning.
+     *
+     * @return array{verdicts:list<array{id:int, correct:bool, reason:string}>}
+     */
+    private function fakeCheck(string $userPrompt): array
+    {
+        preg_match_all(
+            '#<item id="(\d+)">.*?Expected answer: (.*?)\n<student_answer>(.*?)</student_answer>#s',
+            $userPrompt,
+            $m,
+            PREG_SET_ORDER
+        );
+        $verdicts = [];
+        foreach ($m as $row) {
+            $want = strtolower(trim($row[2]));
+            $got  = strtolower(trim($row[3]));
+            $ok   = $got !== '' && (str_contains($got, $want) || str_contains($want, $got));
+            $verdicts[] = [
+                'id'      => (int) $row[1],
+                'correct' => $ok,
+                'reason'  => $ok ? 'Same term, written differently.' : 'A different answer.',
+            ];
+        }
+        return ['verdicts' => $verdicts];
     }
 }
 

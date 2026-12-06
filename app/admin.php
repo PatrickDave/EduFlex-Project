@@ -120,7 +120,7 @@ $err        = flash_get('admin_error');
         </section>
 
         <div class="ef-admin-counts">
-          <?php foreach (SUPPORT_STATUSES as $code): ?>
+          <?php foreach (ADMIN_SHOWN_STATUSES as $code): ?>
             <div class="ef-admin-count">
               <div class="ef-admin-count-n"><?= (int) ($counts[$code] ?? 0) ?></div>
               <div class="ef-admin-count-l"><?= e(support_status_label($code)) ?></div>

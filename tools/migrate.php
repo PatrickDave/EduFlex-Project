@@ -155,6 +155,127 @@ $migrations = [
               REFERENCES user (user_id) ON DELETE SET NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4',
     ],
+    [
+        'name'  => 'support_request.bell_dismissed_reply (help desk bell)',
+        'since' => '2026-12-03',
+        'check' => static fn(PDO $pdo): bool =>
+            migrate_column_exists($pdo, 'support_request', 'bell_dismissed_reply'),
+        'sql'   => 'ALTER TABLE support_request
+                      ADD COLUMN bell_dismissed_reply INT(11) NULL DEFAULT NULL
+                      AFTER created_at',
+    ],
+    [
+        'name'  => 'activity_item.accepted_answers (identification)',
+        'since' => '2026-12-03',
+        'check' => static fn(PDO $pdo): bool =>
+            migrate_column_exists($pdo, 'activity_item', 'accepted_answers'),
+        'sql'   => 'ALTER TABLE activity_item
+                      ADD COLUMN accepted_answers TEXT NULL DEFAULT NULL
+                      AFTER bloom_level',
+    ],
+    [
+        'name'  => 'response_check table (how typed answers were marked)',
+        'since' => '2026-12-03',
+        'check' => static fn(PDO $pdo): bool => migrate_table_exists($pdo, 'response_check'),
+        'sql'   => 'CREATE TABLE response_check (
+            response_id INT(11) NOT NULL,
+            method VARCHAR(10) NOT NULL,
+            detail VARCHAR(255) NULL DEFAULT NULL,
+            PRIMARY KEY (response_id),
+            CONSTRAINT fk_check_response FOREIGN KEY (response_id)
+              REFERENCES attempt_response (response_id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4',
+    ],
+    [
+        'name'  => 'plan table, seeded (Free, Premium, Institutional)',
+        'since' => '2026-12-03',
+        'check' => static fn(PDO $pdo): bool => migrate_table_exists($pdo, 'plan'),
+        // A list: create, then seed. Each statement runs on its own.
+        'sql'   => [
+            "CREATE TABLE plan (
+                plan_key VARCHAR(20) NOT NULL, label VARCHAR(40) NOT NULL,
+                summary VARCHAR(255) NOT NULL, price_note VARCHAR(120) NOT NULL DEFAULT '',
+                daily_generations INT(11) NULL DEFAULT NULL, weekly_mock_exams INT(11) NULL DEFAULT NULL,
+                advanced_analytics TINYINT(1) NOT NULL DEFAULT 0, study_plan TINYINT(1) NOT NULL DEFAULT 0,
+                group_access TINYINT(1) NOT NULL DEFAULT 0, is_offered TINYINT(1) NOT NULL DEFAULT 1,
+                sort_order INT(11) NOT NULL DEFAULT 0, updated_at DATETIME NULL DEFAULT NULL,
+                PRIMARY KEY (plan_key)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "INSERT IGNORE INTO plan (plan_key, label, summary, price_note, daily_generations,
+                weekly_mock_exams, advanced_analytics, study_plan, group_access, is_offered, sort_order) VALUES
+              ('free', 'Free', 'Every core feature of EduFlex, with a daily allowance of new AI-written questions.',
+               'Free for every learner.', 10, 1, 0, 0, 0, 1, 1),
+              ('premium', 'Premium', 'For learners preparing seriously: no allowances, deeper analytics and a study plan.',
+               'Granted by the EduFlex team. No payment is taken in this version.', NULL, NULL, 1, 1, 0, 1, 2),
+              ('institutional', 'Institutional', 'Premium for every student of a partner school, with group progress monitoring.',
+               'Through a partnership agreement with a school.', NULL, NULL, 1, 1, 1, 1, 3)",
+        ],
+    ],
+    [
+        'name'  => 'institution table (partner schools)',
+        'since' => '2026-12-03',
+        'check' => static fn(PDO $pdo): bool => migrate_table_exists($pdo, 'institution'),
+        'sql'   => "CREATE TABLE institution (
+            institution_id INT(11) NOT NULL AUTO_INCREMENT, name VARCHAR(160) NOT NULL,
+            contact_name VARCHAR(150) NOT NULL DEFAULT '', contact_email VARCHAR(255) NOT NULL DEFAULT '',
+            is_active TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (institution_id), UNIQUE KEY uq_institution_name (name)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+    ],
+    [
+        'name'  => 'plan.price_monthly, the pro plan, Student Premium',
+        'since' => '2026-12-03',
+        'check' => static fn(PDO $pdo): bool => migrate_column_exists($pdo, 'plan', 'price_monthly'),
+        // Only rows the team never edited (updated_at IS NULL) are re-described.
+        'sql'   => [
+            'ALTER TABLE plan ADD COLUMN price_monthly DECIMAL(8,2) NOT NULL DEFAULT 0.00 AFTER price_note',
+            "UPDATE plan SET label = 'Student Premium', price_monthly = 49.00, daily_generations = 40,
+                    weekly_mock_exams = 5,
+                    summary = 'The best value for most students: four times the questions, weekly mock exams, analytics and a study plan.',
+                    price_note = 'Less than a cup of coffee a week.'
+              WHERE plan_key = 'premium' AND updated_at IS NULL",
+            "UPDATE plan SET sort_order = 4,
+                    summary = 'EduFlex Pro for every student of a partner school, with group progress monitoring.',
+                    price_note = 'Priced per school through a partnership agreement.'
+              WHERE plan_key = 'institutional' AND updated_at IS NULL",
+            "UPDATE plan SET price_note = 'Free for every student, always.' WHERE plan_key = 'free' AND updated_at IS NULL",
+            "INSERT IGNORE INTO plan (plan_key, label, summary, price_note, price_monthly, daily_generations,
+                    weekly_mock_exams, advanced_analytics, study_plan, group_access, is_offered, sort_order) VALUES
+              ('pro', 'EduFlex Pro', 'For board-exam and heavy reviewers: no limits on questions or mock examinations.',
+               'For intensive review seasons.', 99.00, NULL, NULL, 1, 1, 0, 1, 3)",
+        ],
+    ],
+    [
+        'name'  => 'subscription.activation (team, demo or self)',
+        'since' => '2026-12-03',
+        'check' => static fn(PDO $pdo): bool => migrate_column_exists($pdo, 'subscription', 'activation'),
+        'sql'   => 'ALTER TABLE subscription ADD COLUMN activation VARCHAR(10) NULL DEFAULT NULL AFTER expires_at',
+    ],
+    [
+        'name'  => 'app_setting table (demonstration mode switch)',
+        'since' => '2026-12-03',
+        'check' => static fn(PDO $pdo): bool => migrate_table_exists($pdo, 'app_setting'),
+        'sql'   => [
+            "CREATE TABLE app_setting (
+                setting_key VARCHAR(50) NOT NULL, setting_value VARCHAR(255) NOT NULL DEFAULT '',
+                PRIMARY KEY (setting_key)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "INSERT IGNORE INTO app_setting (setting_key, setting_value) VALUES ('subscription_demo_mode', '1')",
+        ],
+    ],
+    [
+        'name'  => 'institution_member table (who belongs where)',
+        'since' => '2026-12-03',
+        'check' => static fn(PDO $pdo): bool => migrate_table_exists($pdo, 'institution_member'),
+        'sql'   => 'CREATE TABLE institution_member (
+            user_id INT(11) NOT NULL, institution_id INT(11) NOT NULL,
+            joined_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (user_id), KEY idx_member_institution (institution_id),
+            CONSTRAINT fk_member_user FOREIGN KEY (user_id) REFERENCES user (user_id) ON DELETE CASCADE,
+            CONSTRAINT fk_member_institution FOREIGN KEY (institution_id)
+              REFERENCES institution (institution_id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4',
+    ],
 ];
 
 /* -------------------------------------------------------------------------
@@ -274,7 +395,10 @@ printf("\nApplying %d change%s...\n\n", count($pending), count($pending) === 1 ?
 $applied = 0;
 foreach ($pending as $migration) {
     try {
-        $pdo->exec($migration['sql']);
+        // An entry may carry several statements, run in order (create, seed).
+        foreach ((array) $migration['sql'] as $statement) {
+            $pdo->exec($statement);
+        }
         printf("  applied  %s\n", $migration['name']);
         $applied++;
     } catch (Throwable $e) {

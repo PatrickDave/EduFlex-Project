@@ -18,6 +18,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/ai.php';
 require_once __DIR__ . '/helpers.php';
+require_once __DIR__ . '/subscription.php';
 require_once __DIR__ . '/../config/database.php';
 
 /** Bloom levels in order, with the weights the mastery model uses. */
@@ -374,6 +375,13 @@ function questions_generate(int $topicProgressId, int $userId, ?string $bloomLev
         return $fail('No stored passages were found for that material.');
     }
 
+    // The learner's plan allowance, checked here at the one place a set is
+    // paid for, so no route to generation can skip it. See subscription.php.
+    $allowance = plan_check_generation($userId);
+    if ($allowance !== null) {
+        return $fail($allowance);
+    }
+
     $bloom = $bloomLevel !== null && in_array($bloomLevel, BLOOM_ORDER, true)
         ? $bloomLevel
         : questions_next_bloom_level($topicProgressId, $userId);
@@ -499,17 +507,39 @@ function questions_activity_list(int $userId, int $limit = 20): array
                 la.generated_at, tp.topic_name, tp.mastery_score, tp.scored_items,
                 COUNT(ai.item_id) AS item_count,
                 (SELECT COUNT(*) FROM activity_attempt aa
-                  WHERE aa.activity_id = la.activity_id AND aa.user_id = ?) AS attempts
+                  WHERE aa.activity_id = la.activity_id AND aa.user_id = ?) AS attempts,
+                -- Score history for the list (3 December 2026): the latest and
+                -- the one before it, finished attempts only, so the list can
+                -- show the score and whether it went up or down.
+                (SELECT aa.score FROM activity_attempt aa
+                  WHERE aa.activity_id = la.activity_id AND aa.user_id = ?
+                    AND aa.completed_at IS NOT NULL
+               ORDER BY aa.attempt_id DESC LIMIT 1) AS last_score,
+                (SELECT aa.completed_at FROM activity_attempt aa
+                  WHERE aa.activity_id = la.activity_id AND aa.user_id = ?
+                    AND aa.completed_at IS NOT NULL
+               ORDER BY aa.attempt_id DESC LIMIT 1) AS last_completed,
+                (SELECT aa.score FROM activity_attempt aa
+                  WHERE aa.activity_id = la.activity_id AND aa.user_id = ?
+                    AND aa.completed_at IS NOT NULL
+               ORDER BY aa.attempt_id DESC LIMIT 1 OFFSET 1) AS prev_score,
+                (SELECT COUNT(*) FROM activity_attempt aa
+                  WHERE aa.activity_id = la.activity_id AND aa.user_id = ?
+                    AND aa.completed_at IS NULL) AS in_progress
            FROM learning_activity la
            JOIN learning_resource lr ON lr.resource_id = la.resource_id
       LEFT JOIN topic_progress tp    ON tp.topic_progress_id = la.topic_progress_id
       LEFT JOIN activity_item ai     ON ai.activity_id = la.activity_id
           WHERE lr.user_id = ?
+            -- Question banks are stock, not something to sit, and the
+            -- identification papers are listed on their own card.
+            AND la.activity_type NOT IN (\'question_bank\', \'identification\')
        GROUP BY la.activity_id
        ORDER BY la.generated_at DESC, la.activity_id DESC
           LIMIT ' . (int) $limit
     );
-    $stmt->execute([$userId, $userId]);
+    // Five per-attempt subqueries, then the ownership filter.
+    $stmt->execute([$userId, $userId, $userId, $userId, $userId, $userId]);
     return $stmt->fetchAll();
 }
 

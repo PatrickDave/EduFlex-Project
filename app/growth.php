@@ -10,6 +10,8 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/stats.php';
+require_once __DIR__ . '/../includes/subscription.php';
+require_once __DIR__ . '/../includes/analytics.php';
 auth_require_login();
 
 $user   = auth_user();
@@ -190,6 +192,98 @@ $weekMax = max(1, max(array_column($week, 'value')));
             </section>
           </div>
         </div>
+
+        <?php
+        /* Advanced learning analytics: a Premium and Institutional extra
+           (3 December 2026), and a NEW card, so nothing above it was taken
+           from the Free plan. Arithmetic over the learner's own answers in
+           includes/analytics.php; no provider call on page load. */
+        $advanced = plan_allows($uid, 'advanced_analytics');
+        ?>
+        <section class="ef-card ef-card-lg ef-analytics" style="margin-top:20px;">
+          <div class="ef-card-head">
+            <div>
+              <div class="ef-card-title">Advanced learning analytics</div>
+              <div class="ef-card-sub">Where your marks come from: by question format, by thinking level, and across examinations</div>
+            </div>
+            <span class="ef-band ef-band-developing">Premium</span>
+          </div>
+
+          <?php if (!$advanced): ?>
+            <div class="ef-plan-locked">
+              <p>
+                Part of the Premium and Institutional plans: your accuracy on multiple choice
+                against identification, your accuracy at each Bloom level, and the trend across
+                your mock examinations. Everything else on this page is yours on every plan.
+              </p>
+              <p class="ef-list-meta">
+                Plans are granted by the EduFlex team at no charge. See
+                <a href="settings.php">Settings</a> for what each includes, or ask from the
+                <a href="support.php">Support</a> page.
+              </p>
+            </div>
+          <?php else: ?>
+            <?php
+              $an = analytics_advanced($uid);
+              $toneOf = static fn(array $r): string => $r['total'] < MASTERY_MIN_ITEMS
+                  ? 'none' : mastery_band((float) $r['pct'], MASTERY_MIN_ITEMS);
+            ?>
+            <div class="ef-analytics-grid">
+              <div>
+                <div class="ef-eyebrow" style="margin-bottom:10px;">By question format</div>
+                <?php foreach ($an['by_format'] as $r): ?>
+                  <div class="ef-mastery">
+                    <div class="ef-mastery-row-top">
+                      <span class="ef-mastery-name"><?= e($r['label']) ?></span>
+                      <span class="ef-mastery-val"><?= $r['total'] > 0 ? round($r['pct']) . '%' : '&ndash;' ?></span>
+                    </div>
+                    <div class="ef-track"><span class="ef-fill-<?= e($toneOf($r)) ?>" style="width:<?= round($r['pct']) ?>%;"></span></div>
+                    <div class="ef-list-meta"><?= (int) $r['correct'] ?> of <?= (int) $r['total'] ?> correct</div>
+                  </div>
+                <?php endforeach; ?>
+              </div>
+
+              <div>
+                <div class="ef-eyebrow" style="margin-bottom:10px;">By Bloom level</div>
+                <?php if (!$an['by_bloom']): ?>
+                  <p class="ef-note">No answers yet.</p>
+                <?php endif; ?>
+                <?php foreach ($an['by_bloom'] as $r): ?>
+                  <div class="ef-mastery">
+                    <div class="ef-mastery-row-top">
+                      <span class="ef-mastery-name"><?= e($r['label']) ?></span>
+                      <span class="ef-mastery-val"><?= round($r['pct']) ?>%</span>
+                    </div>
+                    <div class="ef-track"><span class="ef-fill-<?= e($toneOf($r)) ?>" style="width:<?= round($r['pct']) ?>%;"></span></div>
+                    <div class="ef-list-meta"><?= (int) $r['correct'] ?> of <?= (int) $r['total'] ?> correct</div>
+                  </div>
+                <?php endforeach; ?>
+              </div>
+
+              <div>
+                <div class="ef-eyebrow" style="margin-bottom:10px;">Mock examinations</div>
+                <?php if (!$an['exams']): ?>
+                  <p class="ef-note">No examination finished yet. Take one from Practice.</p>
+                <?php else: ?>
+                  <div class="ef-analytics-exams">
+                    <?php foreach ($an['exams'] as $x): ?>
+                      <?php $t = mastery_band($x['score'], MASTERY_MIN_ITEMS); ?>
+                      <div class="ef-analytics-exam" title="<?= e($x['title']) ?>">
+                        <span class="ef-analytics-bar ef-fill-<?= e($t) ?>" style="height:<?= max(4, round($x['score'])) ?>%;"></span>
+                        <span class="ef-analytics-score"><?= round($x['score']) ?>%</span>
+                        <span class="ef-list-meta" style="margin:0;"><?= e(date('j M', strtotime($x['completed_at']) ?: time())) ?></span>
+                      </div>
+                    <?php endforeach; ?>
+                  </div>
+                <?php endif; ?>
+              </div>
+            </div>
+            <p class="ef-note" style="margin-top:14px;">
+              From all <?= (int) $an['answers'] ?> answers you have given. A format or level with
+              fewer than <?= (int) MASTERY_MIN_ITEMS ?> answers is shown without a band colour.
+            </p>
+          <?php endif; ?>
+        </section>
         <?php endif; ?>
       </div>
 

@@ -1019,6 +1019,23 @@
     });
   }
 
+  /* The team's bell (partials/topbar.php) is a <details>, so it already opens
+     and closes on its own. This only adds the two things a dropdown is
+     expected to do: close on a click elsewhere, and close on Escape. */
+  $(document).on('click', function (e) {
+    $('details.ef-bell-menu[open]').each(function () {
+      if (!this.contains(e.target)) { this.removeAttribute('open'); }
+    });
+  });
+  $(document).on('keydown', function (e) {
+    if (e.key !== 'Escape') { return; }
+    $('details.ef-bell-menu[open]').each(function () {
+      this.removeAttribute('open');
+      var s = this.querySelector('summary');
+      if (s) { s.focus(); }
+    });
+  });
+
   /* Exposed for server-rendered pages that inject rows after load */
   window.EduFlex = {
     masteryBand: masteryBand,

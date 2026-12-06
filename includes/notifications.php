@@ -41,6 +41,8 @@ const NOTIFY_TYPES = [
     // support request along. Without this entry notify() would store it as
     // 'system' and log a warning on every status change.
     'support'        => 'Support request',
+    // Written by subscription_assign() when the team changes a learner's plan.
+    'subscription'   => 'Plan',
 ];
 
 /** How many rows app/notifications.php shows at once. */
@@ -212,6 +214,52 @@ function notifications_mark_all_read(int $userId): int
         return $stmt->rowCount();
     } catch (Throwable $e) {
         error_log('EduFlex notifications_mark_all_read() failed: ' . $e->getMessage());
+        return 0;
+    }
+}
+
+/**
+ * Delete one notification.
+ *
+ * Same shape as notifications_mark_read(): the user_id in the WHERE clause is
+ * the ownership check, so a guessed id belonging to somebody else deletes
+ * nothing and reports exactly what an unknown id reports.
+ */
+function notifications_delete(int $notificationId, int $userId): bool
+{
+    if ($notificationId <= 0 || $userId <= 0) {
+        return false;
+    }
+
+    try {
+        $stmt = db()->prepare(
+            'DELETE FROM notification WHERE notification_id = ? AND user_id = ?'
+        );
+        $stmt->execute([$notificationId, $userId]);
+        return $stmt->rowCount() > 0;
+    } catch (Throwable $e) {
+        error_log('EduFlex notifications_delete() failed: ' . $e->getMessage());
+        return false;
+    }
+}
+
+/**
+ * Delete every notification belonging to one learner, read or unread.
+ *
+ * @return int how many rows were deleted
+ */
+function notifications_delete_all(int $userId): int
+{
+    if ($userId <= 0) {
+        return 0;
+    }
+
+    try {
+        $stmt = db()->prepare('DELETE FROM notification WHERE user_id = ?');
+        $stmt->execute([$userId]);
+        return $stmt->rowCount();
+    } catch (Throwable $e) {
+        error_log('EduFlex notifications_delete_all() failed: ' . $e->getMessage());
         return 0;
     }
 }

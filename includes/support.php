@@ -37,7 +37,14 @@ const SUPPORT_TYPES = [
     'ai_quality'  => 'A generated question or answer was wrong',
     'account'     => 'My account or my data',
     'suggestion'  => 'A suggestion',
+    // A learner asking for Premium or Institutional (3 December 2026). Made by
+    // the Request button on Settings, never from the general form, so it can
+    // carry the requested plan in a fixed shape. plan_request_create().
+    'plan_request' => 'A plan request (Premium or Institutional)',
 ];
+
+/** Types the general Support form does not offer: each has its own button. */
+const SUPPORT_FORM_HIDDEN_TYPES = ['plan_request'];
 
 /** Statuses the schema allows. Only the project team changes these. */
 const SUPPORT_STATUSES = ['open', 'in_progress', 'resolved', 'closed'];
@@ -106,6 +113,149 @@ function support_create(int $userId, string $type, string $subject, string $mess
     }
 
     return ['ok' => true, 'request_id' => (int) db()->lastInsertId(), 'errors' => []];
+}
+
+/* -------------------------------------------------------------------------
+   Star rating (Appendix R 7.5, Provide System Feedback)
+   ------------------------------------------------------------------------- */
+
+/*
+ * Since 2 December 2026 a learner's experience feedback is a star rating of
+ * 1 to 5, with an optional comment, rather than a free-text message.
+ *
+ * NO SCHEMA CHANGE, on purpose. The rating is stored as an ordinary
+ * 'suggestion' whose subject reads "Rated 4 of 5 stars, 2 Dec 2026". A new
+ * column would need a migration on the live host days before the defense, and
+ * a page that SELECTs a column the live database lacks fails outright. The
+ * subject format is written only by support_rating_create() and read only by
+ * support_rating_of(), so the two sit next to each other here. Change one,
+ * change the other.
+ */
+const SUPPORT_RATING_MAX = 5;
+
+/** What the message holds when a learner rates without writing anything. */
+const SUPPORT_RATING_NO_COMMENT = 'No comment, rating only.';
+
+function support_rating_subject(int $rating): string
+{
+    return 'Rated ' . $rating . ' of ' . SUPPORT_RATING_MAX
+         . ($rating === 1 ? ' star' : ' stars') . ', ' . date('j M Y');
+}
+
+/**
+ * The star rating a stored request carries, or null when it is not one.
+ *
+ * @param array<string,mixed> $row needs request_type and subject
+ */
+function support_rating_of(array $row): ?int
+{
+    if ((string) ($row['request_type'] ?? '') !== 'suggestion') {
+        return null;
+    }
+    if (!preg_match('/^Rated ([1-9]) of ' . SUPPORT_RATING_MAX . ' stars?,/',
+                    (string) ($row['subject'] ?? ''), $m)) {
+        return null;
+    }
+    $n = (int) $m[1];
+    return ($n >= 1 && $n <= SUPPORT_RATING_MAX) ? $n : null;
+}
+
+/**
+ * Store one star rating. The comment is optional and has no minimum length,
+ * because "Great!" is a complete comment on a rating, unlike on a request.
+ *
+ * Goes through the same INSERT as support_create(), with its own validation,
+ * because support_create() requires a fifteen-character message.
+ *
+ * @return array{ok:bool, request_id:?int, errors:array<string,string>}
+ */
+function support_rating_create(int $userId, int $rating, string $comment): array
+{
+    $comment = trim($comment);
+    $errors  = [];
+
+    if ($rating < 1 || $rating > SUPPORT_RATING_MAX) {
+        $errors['rating'] = 'Choose from 1 to ' . SUPPORT_RATING_MAX . ' stars.';
+    }
+    if (mb_strlen($comment) > SUPPORT_MESSAGE_MAX) {
+        $errors['message'] = 'That comment is longer than '
+                           . number_format(SUPPORT_MESSAGE_MAX) . ' characters.';
+    }
+    if ($errors) {
+        return ['ok' => false, 'request_id' => null, 'errors' => $errors];
+    }
+
+    try {
+        $stmt = db()->prepare(
+            'INSERT INTO support_request (user_id, request_type, subject, message, status)
+             VALUES (?, ?, ?, ?, ?)'
+        );
+        $stmt->execute([
+            $userId,
+            'suggestion',
+            support_rating_subject($rating),
+            $comment !== '' ? $comment : SUPPORT_RATING_NO_COMMENT,
+            'open',
+        ]);
+    } catch (Throwable $e) {
+        error_log('EduFlex support_rating_create() failed: ' . $e->getMessage());
+        return [
+            'ok'         => false,
+            'request_id' => null,
+            'errors'     => ['form' => 'Your rating could not be recorded. Try again.'],
+        ];
+    }
+
+    return ['ok' => true, 'request_id' => (int) db()->lastInsertId(), 'errors' => []];
+}
+
+/**
+ * Every rating ever given: how many, the average, and how many of each star.
+ *
+ * Read across learners, so only the help desk calls it.
+ *
+ * @return array{count:int, average:?float, by_star:array<int,int>}
+ */
+function support_rating_summary(): array
+{
+    $byStar = array_fill(1, SUPPORT_RATING_MAX, 0);
+
+    $rows = db()->query(
+        "SELECT request_type, subject FROM support_request
+          WHERE request_type = 'suggestion' AND subject LIKE 'Rated %'"
+    )->fetchAll();
+
+    foreach ($rows as $row) {
+        $n = support_rating_of($row);
+        if ($n !== null) {
+            $byStar[$n]++;
+        }
+    }
+
+    $count = array_sum($byStar);
+    $sum   = 0;
+    foreach ($byStar as $star => $howMany) {
+        $sum += $star * $howMany;
+    }
+
+    return [
+        'count'   => $count,
+        'average' => $count > 0 ? round($sum / $count, 1) : null,
+        'by_star' => $byStar,
+    ];
+}
+
+/**
+ * Read-only stars for a screen: filled and empty, with the number spoken.
+ */
+function support_stars_html(int $rating): string
+{
+    $out = '<span class="ef-stars-show" role="img" aria-label="'
+         . $rating . ' out of ' . SUPPORT_RATING_MAX . ' stars">';
+    for ($i = 1; $i <= SUPPORT_RATING_MAX; $i++) {
+        $out .= '<span class="' . ($i <= $rating ? 'is-on' : '') . '" aria-hidden="true">&#9733;</span>';
+    }
+    return $out . '</span>';
 }
 
 /* -------------------------------------------------------------------------

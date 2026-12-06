@@ -293,3 +293,150 @@ Rules held in `includes/support.php` and `includes/admin.php`, all asserted in
 
 Chapter III has no such table. Like `user.is_admin` (section 9), it extends
 Module 7 beyond the data dictionary and needs writing into the manuscript.
+
+## 12. `support_request.bell_dismissed_reply`
+
+Added 3 December 2026, so the project team can clear an item from the help
+desk bell without changing the request itself.
+
+The team's bell is not stored notifications. It is worked out live from the
+queue: every open or in-progress request whose last message is the learner's
+(`admin_needs_reply()`). There was nothing to delete, so "delete" here means
+"stop showing this one in the bell".
+
+- `NULL`: not dismissed. This is the default, so every existing request
+  behaves exactly as before.
+- A number: the newest `support_reply.reply_id` for that request when it was
+  dismissed, or `0` when it had no replies yet.
+
+The bell hides a request only while that number still equals its newest
+reply id. When the learner writes again, the id moves and the request comes
+back on its own, so a dismissal can never swallow a new message. Reply ids are
+compared rather than timestamps because SQLite and PHP disagree about the
+clock (CLAUDE.md rule 13).
+
+Only the bell reads it. Manage Requests, the dashboard's "Needs a reply" count
+and the request's status are all unaffected; the request is still in the queue.
+
+Chapter III has no such column. It extends Module 7, like section 11.
+
+## 13. `activity_item.accepted_answers`
+
+Added 3 December 2026 with Identification Practice, from the panel's
+recommendations.
+
+An identification question is answered by typing, so a correct answer can be
+written more than one way: "DNA" or "deoxyribonucleic acid". When the model
+writes an identification question it also lists those alternatives, and they
+are stored here as a JSON list. `NULL` for multiple-choice items, which have
+their options instead.
+
+Marking compares the typed answer against `correct_answer` and this list after
+ignoring capitals, spacing, punctuation and a leading "the/a/an"
+(`assess_normalize()` in `includes/assessments.php`). Only an answer that still
+does not match goes to the AI checker. `identification_validate()` refuses an
+alternative that is the same as the answer once normalised, or longer than 80
+characters.
+
+`TEXT` rather than `JSON` so the SQLite test suites can create it unchanged.
+
+## 14. The whole `response_check` table
+
+Added 3 December 2026, alongside section 13.
+
+One row per typed (identification) response, saying how it was marked:
+
+- `exact`: matched the answer key after normalising,
+- `accepted`: matched one of the alternatives in `accepted_answers`,
+- `ai`: did not match, and the AI checker judged it; `detail` holds its
+  one-sentence reason,
+- `none`: did not match and the AI checker was unavailable, so it stays wrong;
+  `detail` says so.
+
+Blank answers get no row. Multiple-choice answers get no row: they are marked
+by comparing option text, which needs no explanation.
+
+It exists so the review screen can tell a learner, and a panel, exactly which
+marks came from the AI rather than from the key. `is_correct` on
+`attempt_response` is still the only thing mastery reads.
+
+Keyed on `response_id`, cascading, so deleting an attempt or an account removes
+these with it. Chapter III has no such table.
+
+## 15. `plan`, `institution` and `institution_member`
+
+Added 3 December 2026, from the capstone panel's recommendation that EduFlex
+have a sustainable business model: Free, Premium and Institutional.
+
+**No payment of any kind.** There is no price charged, no processor and no
+card field. Premium and Institutional are granted by the EduFlex team from
+the admin dashboard (Plans and Institutions, and the Subscription card on a
+learner's account). `subscription_cost_statement()` says so on Settings and
+in the Terms.
+
+`plan` holds each plan's live settings so the team can change them without a
+code change:
+
+- `daily_generations`: new AI-written question sets in a rolling 24 hours.
+  `NULL` is unlimited, `0` is none.
+- `weekly_mock_exams`: new mock examinations in a rolling 7 days. Retaking an
+  existing one creates no new examination, so retakes are always free.
+- `advanced_analytics`, `study_plan`, `group_access`: the Premium and
+  Institutional extras, which are new features rather than existing ones
+  moved behind a wall.
+- `is_offered`: whether the plan is shown as available. Free cannot be
+  withdrawn, because every account falls back to it.
+
+Both windows are measured on the database's clock, because
+`learning_activity.generated_at` is written by the column default (rule 13).
+
+**Nothing is enforced until this table exists.** A database that has not been
+migrated behaves exactly as EduFlex did before plans, rather than limiting
+learners against settings nobody has looked at.
+
+`subscription` itself is unchanged. Its `plan_type` now also takes
+`institutional`; `status` and `expires_at`, which existed since the first
+schema and were never written, are now set by the team. A plan whose status is
+not `active`, or whose `expires_at` has passed, gives the learner Free's
+settings while still showing which plan they had.
+
+`institution` is a partner school. `institution_member` puts a learner in at
+most one (its primary key is `user_id`) and cascades from both sides, so
+deleting an account or an institution removes the membership. The team sees
+each institution's members and their progress as a group: average mastery,
+average score and how many were active in the last 30 days.
+
+Chapter III's data dictionary describes `plan_type` as "free or premium". The
+third value and all three tables extend it and need writing into the
+manuscript.
+
+## 16. Pricing: `plan.price_monthly`, the `pro` plan, `subscription.activation`, `app_setting`
+
+Added 3 December 2026 for the Subscription and Pricing revision: Free PHP 0,
+Student Premium PHP 49 and EduFlex Pro PHP 99 a month. Institutional stays,
+priced per school.
+
+**No payment is collected.** Payment processing is not integrated, and the
+revision asked that EduFlex not fake a payment confirmation. The prices are the
+planned student pricing, shown so the model can be evaluated.
+
+- `plan.price_monthly`, `DECIMAL(8,2)`, pesos. Edited by the team on Plans and
+  Institutions. Free must stay 0 (`plan_save_settings()` refuses otherwise).
+- A fourth plan row, `pro`. `premium` is relabelled Student Premium with 40
+  sets a day and 5 new mock exams a week; the migration only does that where
+  `updated_at IS NULL`, so a setting the team already changed is kept.
+- `subscription.activation`: `team` (granted on the admin screen or by
+  approving a request), `demo` (switched on by the learner in demonstration
+  mode), or `self` (the learner moved down to Free). NULL on rows from before
+  this column. The screens use it to label a demo activation as one.
+- `app_setting`: key/value switches the team can flip. One so far,
+  `subscription_demo_mode`. When `1`, a learner can switch Student Premium or
+  EduFlex Pro on themselves for 30 days, every screen saying no payment was
+  taken or confirmed; when `0` the same buttons file a plan request instead.
+  Absent table means off.
+
+Expiry is handled two ways, both without a scheduled job: access drops to Free
+the moment `expires_at` passes, because `subscription_for()` computes it; and
+at the learner's next sign-in `subscription_sign_in_upkeep()` marks the row
+`expired` and notifies them once. A plan ending within three days gets one
+reminder at sign-in, deduplicated by its end date.

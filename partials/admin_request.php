@@ -51,8 +51,13 @@ $threadHref   = 'admin_thread.php?id=' . (int) $r['request_id'];
     </div>
   </div>
 
+  <?php $rating = support_rating_of($r); ?>
   <div class="ef-admin-req-type">
-    <?= e(support_type_label((string) $r['request_type'])) ?>
+    <?php if ($rating !== null): ?>
+      Star rating <?= support_stars_html($rating) ?>
+    <?php else: ?>
+      <?= e(support_type_label((string) $r['request_type'])) ?>
+    <?php endif; ?>
   </div>
 
   <p class="ef-admin-req-body"><?= nl2br(e((string) $r['message'])) ?></p>

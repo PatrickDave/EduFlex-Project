@@ -121,6 +121,84 @@ $needsReply   = admin_needs_reply($thread);
         <div class="ef-row">
           <div class="ef-col ef-stack">
 
+            <?php
+            /* A plan request (3 December 2026): approve it here in one step.
+               admin_plan_request_approve() sets the plan, replies, and marks
+               it resolved. To decline, reply below and mark it resolved. */
+            $askedPlan = (string) $thread['request_type'] === PLAN_REQUEST_TYPE
+                ? plan_request_parse((string) $thread['message']) : null;
+            ?>
+            <?php if ($askedPlan !== null): ?>
+              <?php
+                $learnerSub = subscription_for((int) $thread['user_id']);
+                $matched    = $askedPlan['school'] !== '' ? institution_find_by_name($askedPlan['school']) : null;
+                $openReq    = in_array($status, ['open', 'in_progress'], true);
+              ?>
+              <section class="ef-card ef-card-lg ef-plan-approve">
+                <div class="ef-card-head" style="margin-bottom:6px;">
+                  <div class="ef-card-title">Plan request</div>
+                  <span class="ef-band ef-band-developing"><?= e((string) plan_definition($askedPlan['plan'])['label']) ?></span>
+                </div>
+                <dl class="ef-thread-facts">
+                  <dt>Asked for</dt><dd><?= e((string) plan_definition($askedPlan['plan'])['label']) ?></dd>
+                  <?php if ($askedPlan['school'] !== ''): ?>
+                    <dt>School</dt>
+                    <dd><?= e($askedPlan['school']) ?>
+                      <span class="ef-list-meta" style="margin:0;"><?= $matched !== null ? '(matches an institution)' : '(not an institution yet)' ?></span></dd>
+                  <?php endif; ?>
+                  <dt>Current plan</dt><dd><?= e($learnerSub['label']) ?><?= $learnerSub['lapsed'] ? ' (lapsed)' : '' ?></dd>
+                </dl>
+
+                <?php if (!$openReq): ?>
+                  <p class="ef-note">This request has been answered. Change the plan from the
+                    <a href="admin_user.php?id=<?= (int) $thread['user_id'] ?>#subscription">learner's account</a> if needed.</p>
+                <?php else: ?>
+                  <form method="post" action="actions/admin_plan_approve.php">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="request_id" value="<?= $requestId ?>">
+                    <div class="ef-plan-approve-grid">
+                      <div class="ef-field">
+                        <label class="ef-label" for="ap-plan">Plan</label>
+                        <select class="ef-input" id="ap-plan" name="plan_type">
+                          <?php foreach (plan_definitions() as $pk => $pd): if ($pk === SUBSCRIPTION_DEFAULT_PLAN) { continue; } ?>
+                            <option value="<?= e($pk) ?>" <?= $pk === $askedPlan['plan'] ? 'selected' : '' ?>><?= e((string) $pd['label']) ?></option>
+                          <?php endforeach; ?>
+                        </select>
+                      </div>
+                      <div class="ef-field">
+                        <label class="ef-label" for="ap-expires">Ends on <span class="ef-list-meta">(optional)</span></label>
+                        <input class="ef-input" id="ap-expires" name="expires_at" type="date">
+                      </div>
+                    </div>
+                    <div class="ef-field">
+                      <label class="ef-label" for="ap-inst">Institution <span class="ef-list-meta">(Institutional only)</span></label>
+                      <select class="ef-input" id="ap-inst" name="institution_id">
+                        <option value="0">None</option>
+                        <?php foreach (institution_list() as $i): if ((int) $i['is_active'] !== 1) { continue; } ?>
+                          <option value="<?= (int) $i['institution_id'] ?>" <?= $matched !== null && (int) $matched['institution_id'] === (int) $i['institution_id'] ? 'selected' : '' ?>><?= e((string) $i['name']) ?></option>
+                        <?php endforeach; ?>
+                      </select>
+                      <?php if ($askedPlan['school'] !== '' && $matched === null): ?>
+                        <label class="ef-check" style="margin-top:8px;">
+                          <input type="checkbox" name="create_school" value="1" checked>
+                          <span>Add "<?= e($askedPlan['school']) ?>" as a new institution</span>
+                        </label>
+                      <?php endif; ?>
+                    </div>
+                    <div class="ef-field">
+                      <label class="ef-label" for="ap-note">Add to the reply <span class="ef-list-meta">(optional)</span></label>
+                      <textarea class="ef-input" id="ap-note" name="note" rows="2" maxlength="1000"></textarea>
+                    </div>
+                    <button class="ef-btn ef-btn-primary" type="submit">Approve and reply</button>
+                    <p class="ef-note" style="margin-top:10px;">
+                      Sets the plan, tells the learner in a reply, and marks this resolved. No payment
+                      is taken. To decline, write a reply below and choose Send and mark resolved.
+                    </p>
+                  </form>
+                <?php endif; ?>
+              </section>
+            <?php endif; ?>
+
             <section class="ef-card ef-card-lg">
               <div class="ef-card-head">
                 <div class="ef-card-title">Conversation</div>

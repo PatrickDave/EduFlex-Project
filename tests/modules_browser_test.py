@@ -198,7 +198,7 @@ with sync_playwright() as p:
           "source" in companion or "cited" in companion,
           "citation surface rendered")
     check(3, M3, 4, "Clear Conversation",
-          page.locator("form[action*='chat_clear']").count() > 0,
+          page.locator("form[action*='companion_clear']").count() > 0,
           "Clear chat appears once a conversation exists")
 
     # ------------------------------------------------ Modules 4 and 5

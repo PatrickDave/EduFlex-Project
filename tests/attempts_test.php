@@ -484,6 +484,117 @@ check('a topic belonging to another learner cannot be started',
 check('an unknown topic cannot be started',
     practice_start_topic(9999, 1)['ok'] === false);
 
+/* ------------------------------------------------------- score history */
+
+/* 3 December 2026. Opening a set shows its history and never starts an
+   attempt; every attempt is kept; the change between attempts is shown. */
+
+section('Score history: every attempt kept, compared, never auto-started');
+
+$pdo->exec("INSERT INTO learning_activity
+    (resource_id, topic_progress_id, activity_type, title, bloom_level, difficulty_level)
+    VALUES (1, 1, 'practice_set', 'History set', 'Remember', 'foundational')");
+$histSet = (int) $pdo->lastInsertId();
+for ($i = 1; $i <= 4; $i++) {
+    $pdo->prepare("INSERT INTO activity_item (activity_id, question_text, item_type, options_json, correct_answer)
+                   VALUES (?, ?, 'multiple_choice', ?, ?)")
+        ->execute([$histSet, "History question $i?", json_encode(["Right $i", 'W1', 'W2', 'W3']), "Right $i"]);
+}
+$histItems = array_map('intval', $pdo->query("SELECT item_id FROM activity_item WHERE activity_id = $histSet ORDER BY item_id")
+    ->fetchAll(PDO::FETCH_COLUMN));
+
+/** Take the set once, getting the first $right questions right. */
+$takeSet = static function (int $right) use ($histSet, $histItems): int {
+    $start = attempt_start($histSet, 1);
+    foreach ($histItems as $n => $item) {
+        attempt_answer((int) $start['attempt_id'], $item, $n < $right ? 'Right ' . ($n + 1) : 'W1', 1);
+    }
+    attempt_finish((int) $start['attempt_id'], 1);
+    return (int) $start['attempt_id'];
+};
+
+$h = attempt_history($histSet, 1);
+check('a set never attempted has no latest score (Not Attempted Yet)',
+    $h !== null && $h['latest'] === null && $h['completed'] === [] && $h['open'] === null);
+check('reading the history starts no attempt',
+    (int) $pdo->query("SELECT COUNT(*) FROM activity_attempt WHERE activity_id = $histSet")->fetchColumn() === 0);
+
+$first  = $takeSet(2);   // 50%
+$second = $takeSet(4);   // 100%
+$third  = $takeSet(1);   // 25%
+$h = attempt_history($histSet, 1);
+
+check('every attempt is kept, none overwritten', count($h['completed']) === 3
+    && (int) $pdo->query("SELECT COUNT(*) FROM activity_attempt WHERE activity_id = $histSet")->fetchColumn() === 3);
+check('they come oldest first, numbered',
+    array_column($h['completed'], 'number') === [1, 2, 3]
+    && array_column($h['completed'], 'attempt_id') === [$first, $second, $third]);
+check('each attempt carries its score, total and correct count',
+    array_column($h['completed'], 'score') === [50.0, 100.0, 25.0]
+    && array_column($h['completed'], 'correct') === [2, 4, 1]
+    && array_column($h['completed'], 'total_items') === [4, 4, 4]);
+check('each has a completion date', count(array_filter(array_column($h['completed'], 'completed_at'))) === 3);
+check('the change from the attempt before is computed',
+    array_column($h['completed'], 'delta') === [null, 50.0, -75.0]);
+check('and read as first, improved, declined',
+    array_column($h['completed'], 'trend') === ['first', 'improved', 'declined']);
+check('latest and previous are the last two', $h['latest']['attempt_id'] === $third
+    && $h['previous']['attempt_id'] === $second);
+check('the best score is reported', $h['best'] === 100.0);
+
+check('trend labels read plainly',
+    attempt_trend_label(12.5) === '+12.5 points' && attempt_trend_label(-4.0) === '-4 points'
+    && attempt_trend_label(1.0) === '+1 point' && attempt_trend_label(0.2) === 'No change'
+    && attempt_trend_label(null) === 'First attempt');
+
+$openAttempt = attempt_start($histSet, 1);
+attempt_answer((int) $openAttempt['attempt_id'], $histItems[0], 'Right 1', 1);
+$h = attempt_history($histSet, 1);
+check('an unfinished attempt is reported separately, so it can be continued',
+    $h['open'] !== null && (int) $h['open']['attempt_id'] === (int) $openAttempt['attempt_id']
+    && $h['open']['answered'] === 1 && count($h['completed']) === 3);
+check('and it does not count as the latest score', $h['latest']['attempt_id'] === $third);
+
+check('another learner cannot read this set\'s history', attempt_history($histSet, 2) === null);
+check('an unknown set has no history', attempt_history(999999, 1) === null);
+
+check('the practice list carries the latest and previous score', (function () use ($histSet) {
+    foreach (questions_activity_list(1, 50) as $a) {
+        if ((int) $a['activity_id'] === $histSet) {
+            return (float) $a['last_score'] === 25.0 && (float) $a['prev_score'] === 100.0
+                && $a['last_completed'] !== null && (int) $a['in_progress'] === 1;
+        }
+    }
+    return false;
+})());
+check('a never-attempted set has no score in the list (shown as Not Attempted Yet)', (function () use ($pdo) {
+    $pdo->exec("INSERT INTO learning_activity (resource_id, topic_progress_id, activity_type, title, bloom_level, difficulty_level)
+                VALUES (1, 1, 'practice_set', 'Untouched set', 'Remember', 'foundational')");
+    $id = (int) $pdo->lastInsertId();
+    foreach (questions_activity_list(1, 50) as $a) {
+        if ((int) $a['activity_id'] === $id) {
+            return $a['last_score'] === null && $a['prev_score'] === null;
+        }
+    }
+    return false;
+})());
+
+check('the Practice list opens a set\'s history instead of starting it', (function () {
+    $src = (string) file_get_contents(__DIR__ . '/../build_pages.py');
+    $start = strpos($src, "PRACTICE = '''");
+    $list  = substr($src, (int) strpos($src, '<div data-activity-list>', (int) $start), 6000);
+    $list  = substr($list, 0, (int) strpos($list, '</section>'));
+    return str_contains($list, 'practice_set.php?activity=')
+        && !str_contains($list, 'actions/attempt_start.php')
+        && str_contains($list, 'Not Attempted Yet');
+})());
+check('the history page starts an attempt only from its button', (function () {
+    $page = (string) file_get_contents(__DIR__ . '/../app/practice_set.php');
+    return str_contains($page, 'action="actions/attempt_start.php"')
+        && str_contains($page, 'Retake Practice')
+        && !str_contains($page, 'attempt_start(');
+})());
+
 echo "\n==================================\n";
 echo "Passed: $passed   Failed: $failed\n";
 exit($failed === 0 ? 0 : 1);

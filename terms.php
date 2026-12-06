@@ -64,11 +64,27 @@ security_headers();
          subscription_cost_statement() so this page, that card and anything
          added later cannot end up saying different things. */
       ?>
+      <?php
+      /* Revised 3 December 2026 with the business model (Free, Premium,
+         Institutional). The previous paragraph said premium could not be
+         enabled and nothing was withheld; both stopped being true. What did
+         NOT change: no payment of any kind, and no feature a participant had
+         before was taken off the Free plan. */
+      ?>
       <?= e(subscription_cost_statement()) ?>
-      Your account is on the free plan, which includes every feature EduFlex has. A
-      premium tier appears in the system's design documentation and is not offered:
-      it cannot be bought, switched to, or enabled, and nothing in EduFlex is withheld
-      from you because of it. You can see your own plan under Settings.
+      Every account starts on the Free plan, which keeps every core feature: uploads,
+      topic detection, the companion, multiple-choice and identification practice, mastery
+      tracking and recommendations. It has a daily allowance of new AI-written questions
+      and a weekly allowance of new mock examinations, because generating questions is
+      the part of EduFlex that costs money to run. Student Premium and EduFlex Pro raise
+      or remove those allowances and add advanced analytics and a study plan. Their
+      prices are the planned student pricing; in this version they cannot be bought, and
+      are switched on in a clearly labelled demonstration mode or granted by the project
+      team, with no payment taken or confirmed. A paid plan that ends returns you to Free
+      automatically, and nothing you did is deleted. If you join through an institution,
+      the project team can see your progress summary alongside the rest of that
+      institution's group. Plans and Pricing shows your plan, its dates and what each
+      plan includes.
     </p>
     <p>
       By creating an account you agree to these terms and to the

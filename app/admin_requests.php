@@ -116,7 +116,7 @@ $keep = static function (array $over) use ($statusFilter, $typeFilter): string {
           <span class="ef-admin-filter-label">Status</span>
           <a class="ef-chip<?= $statusFilter === '' ? ' is-on' : '' ?>"
              href="<?= e($keep(['status' => ''])) ?>">All</a>
-          <?php foreach (SUPPORT_STATUSES as $code): ?>
+          <?php foreach (ADMIN_SHOWN_STATUSES as $code): ?>
             <a class="ef-chip<?= $statusFilter === $code ? ' is-on' : '' ?>"
                href="<?= e($keep(['status' => $code])) ?>"><?= e(support_status_label($code)) ?></a>
           <?php endforeach; ?>
