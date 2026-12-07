@@ -4869,3 +4869,11 @@ body.ef-entering .ef-greet-name {
 .ef-readiness-weak .ef-countdown-num       { color: var(--ef-weak); }
 
 @media (max-width: 860px) { .ef-readiness { align-self: stretch; } }
+
+/* Starter materials (7 December 2026). Where the words came from is part
+   of the card, not a footnote, because it is the answer to the first
+   question anybody sensible asks about shipped study material. */
+.ef-starter-source {
+  margin-top: 6px; padding-top: 6px; font-size: 11.5px; line-height: 1.5;
+  border-top: 1px dashed var(--ef-border); color: var(--ef-text-muted);
+}

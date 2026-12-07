@@ -160,8 +160,19 @@ $statements = implode("\n", array_filter(
     preg_split('/\R/', $derived) ?: [],
     static fn(string $line): bool => !str_starts_with(ltrim($line), '--')
 ));
-foreach (['DROP DATABASE', 'CREATE DATABASE', 'USE '] as $gone) {
+/* Looks for the STATEMENT at the start of a line, not for the letters
+ * anywhere in the file.
+ *
+ * 7 December 2026: a plain stripos() for 'USE ' matched the ordinary English
+ * inside the starter-material seed, where words like "because", "misuse" and
+ * "used" appear in the text of a reviewer. The generator then announced that
+ * a USE statement was still present in a file that has never had one.
+ *
+ * Third time a check in this project has cried wolf, and the same lesson
+ * each time: match the thing, not a substring of the thing. */
+foreach (['DROP DATABASE', 'CREATE DATABASE', 'USE'] as $gone) {
+    $pattern = '/^\s*' . preg_quote($gone, '/') . '\b/mi';
     printf("  %-16s removed: %s\n", $gone,
-        stripos($statements, $gone) === false ? 'yes' : 'NO, still present');
+        preg_match($pattern, $statements) === 0 ? 'yes' : 'NO, still present');
 }
 exit(0);

@@ -158,6 +158,60 @@ it first, which is the same fault wearing a smaller hat. It now catches
 everything, logs, and returns null. `tests/tracks_test.php` renames
 `user_exam_track` out of the way and asserts the fallback.
 
+### Starter materials, so a new learner has something to practise on
+
+Patrick's suggestion, 7 December 2026, and he hit the problem himself: he
+chose Board Examination Review, his two materials are a discrete maths
+handout and the capstone manuscript, and every subject area said "No data".
+Choosing an examination gives EduFlex a shape; it does not give the learner
+anything to study.
+
+`includes/starters.php`, three tables (SCHEMA-NOTES.md 18), a card on My
+Examination, `app/actions/starter_add.php`, `tests/starters_test.php` (39
+checks) and nine more in the browser suite.
+
+**The text is rows, not a file.** `resource_chunk.content` already stores what
+EduFlex extracted from an upload, so a starter material is those rows written
+ahead of time. **Adopting one costs ZERO provider calls**: no upload, no
+extraction, no detection, because the topics come with their subject area
+attached. It also means nothing extra to upload to the server, and
+InfinityFree's 10 MB file cap never enters into it.
+
+**Nothing copied from a commercial reviewer, ever.** Only works of the
+Government of the Philippines, openly licensed material with attribution, or
+prose the team wrote. `source_note` and `licence_note` are shown on the card
+and are the answer when a panelist asks. The two seeded are a Civil Service
+General Information primer, written from the Constitution and RA 6713, and a
+UPCAT Mathematics primer written from scratch.
+
+**One caveat that is the adviser's call, not the code's:** the provision that
+puts government works outside copyright also requires agency approval for
+commercial exploitation, and EduFlex now has a paid tier. Worth asking before
+Premium ships.
+
+**It changes one sentence in the manuscript.** The study says questions come
+from "the learner's own uploaded material". The grounding mechanism is
+untouched, retrieval still runs first and answers still come only from
+supplied passages, but that sentence becomes "their own material, or a
+starter reviewer they chose". A panelist reading the old wording beside the
+new feature would notice.
+
+Three things the tests hold:
+
+- **The copy is complete or it does not happen.** Chunks without topics would
+  look exactly like a broken upload. One transaction, and the suite forces a
+  failure to watch the rollback.
+- **One copy each.** Two would double every topic towards mastery and the
+  learner would never work out why their readiness moved.
+- **The copy is the learner's, the starter is not.** Deleting their copy takes
+  their chunks and topics and leaves the starter everyone else adopts from
+  untouched, after which they may adopt it again.
+
+Starter topics arrive with `scored_items = 0`, so they add nothing to a
+weighted readiness mean until the learner actually answers something. The
+browser suite proves it: readiness stayed at exactly 68 either side of
+adopting one.
+
 ### Still placeholders
 
 Every seeded weight is split evenly and carries `to_verify = 1`, and
@@ -455,7 +509,7 @@ exploitable defect the hardening pass found.
 
 ## Test counts
 
-2025 PHP checks across twenty suites, all passing, plus 323 browser checks.
+2064 PHP checks across twenty-one suites, all passing, plus 332 browser checks.
 Both totals are the sum of the lists below; if they stop agreeing, the list
 is right and the sentence is stale.
 
@@ -463,9 +517,9 @@ is right and the sentence is stale.
 auth 112 | extract 44 | ai 96 | questions 73 | attempts 100 | chat 75
 notifications 93 | support 84 | settings 63 | security 97 | avatar 91
 rubric 69 | legal 76 | manuscript 75 | subscription 184 | exams 46
-assessments 102 | tracks 142 | verification 101 | admin 302
+assessments 102 | tracks 142 | starters 39 | verification 101 | admin 302
 runner_browser 54 | chat_browser 29 | video_browser 31 | password_browser 23
-modules_browser 36 | tracks_browser 33 | assessments_browser 53 | plans_browser 64
+modules_browser 36 | tracks_browser 42 | assessments_browser 53 | plans_browser 64
 ```
 
 **The site's URL differs between the team's machines**, so a browser suite

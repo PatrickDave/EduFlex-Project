@@ -131,6 +131,44 @@ with sync_playwright() as p:
     check("the placeholder weights are declared, not hidden",
           "Table of Specifications" in text())
 
+    # ------------------------------------------------------- starter material
+    # Checked BEFORE the fixture seeds anything, because the whole point is a
+    # learner who owns nothing relevant and would otherwise see "No data" on
+    # every subject area.
+    starters = page.locator("form[action='actions/starter_add.php']")
+    check("a ready-made reviewer is offered for this examination",
+          starters.count() >= 1, "%d offered" % starters.count())
+    check("each one says where its text came from and why it may be shipped",
+          page.locator(".ef-starter-source").count() >= 1)
+    check("and the page says they are notes, not examination questions",
+          "revision notes, not examination questions" in text())
+
+    starters.first.locator("button[type='submit']").click()
+    page.wait_for_timeout(1800)
+    added = page.locator(".ef-alert-ok").first.inner_text()
+    check("adding one reports the topics it brought",
+          "topics, already sorted into subject areas" in added, added[:80])
+    check("the topics arrive already placed under subject areas",
+          page.locator("table.ef-map-table tbody tr").count() >= 6)
+    check("nothing is left unassigned by a starter",
+          page.locator("h4.ef-track-cat", has_text="Unassigned").count() == 1
+          and "Every topic is placed" in text())
+    check("it cannot be added twice",
+          page.locator("button:disabled", has_text="Already in your library").count() >= 1)
+
+    page.goto(BASE + "/app/materials.php", wait_until="load")
+    page.wait_for_timeout(700)
+    check("the copy is in the learner's own materials library",
+          "UPCAT Mathematics Primer" in text())
+
+    page.goto(BASE + "/app/practice.php", wait_until="load")
+    page.wait_for_timeout(700)
+    check("and its topics are offered for practice straight away",
+          "Operations on Real Numbers" in text())
+
+    page.goto(BASE + "/app/exam_track.php", wait_until="load")
+    page.wait_for_timeout(600)
+
     # ----------------------------------------------------- topics and mapping
     check("the fixture seeds four topics", fixture("seed"))
 

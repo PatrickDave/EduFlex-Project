@@ -10,6 +10,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/tracks.php';
+require_once __DIR__ . '/../includes/starters.php';
 auth_require_login();
 
 $user   = auth_user();
@@ -160,6 +161,57 @@ $chosenIds = array_map(static fn(array $r): int => (int) $r['exam_track_id'], $m
               <p class="ef-note ef-note-warn"><?= e(track_verify_notice()) ?></p>
             <?php endif; ?>
           </section>
+        <?php endif; ?>
+
+        <?php if ($active !== null): $starters = starters_for_track((int) $active['exam_track_id'], $uid); ?>
+          <?php if ($starters !== []): ?>
+            <section class="ef-card">
+              <h3>Nothing to practise yet? Start with one of these</h3>
+              <p class="ef-second">Ready-made reviewers for this examination. Adding one
+                 puts a copy in your own library with its topics already sorted into
+                 subject areas, so you can practise straight away. It costs nothing and
+                 uses none of your allowance.</p>
+
+              <?php /* The claim that must never be softened. These are study notes,
+                       not examination papers. */ ?>
+              <p class="ef-note ef-note-warn">
+                These are revision notes, not examination questions. EduFlex holds no
+                official examination questions and is not affiliated with any
+                governing body. Practice items are still written by AI from the text.
+              </p>
+
+              <div class="ef-track-grid">
+                <?php foreach ($starters as $starter): $taken = $starter['adopted_resource_id'] !== null; ?>
+                  <form method="post" action="actions/starter_add.php" class="ef-track-card">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="starter_material_id"
+                           value="<?= (int) $starter['starter_material_id'] ?>">
+                    <h5><?= e((string) $starter['title']) ?></h5>
+                    <?php if (trim((string) $starter['summary']) !== ''): ?>
+                      <p class="ef-second"><?= e((string) $starter['summary']) ?></p>
+                    <?php endif; ?>
+                    <p class="ef-second">
+                      <?= (int) $starter['topic_count'] ?> topics &middot;
+                      <?= (int) $starter['chunk_count'] ?> sections
+                    </p>
+                    <?php /* Where the words came from, and why EduFlex may hand them
+                             out. A panelist will ask, and the answer is stored rather
+                             than improvised. */ ?>
+                    <p class="ef-second ef-starter-source">
+                      <strong>Source:</strong> <?= e((string) $starter['source_note']) ?><br>
+                      <strong>Licence:</strong> <?= e((string) $starter['licence_note']) ?>
+                    </p>
+                    <?php if ($taken): ?>
+                      <button class="ef-btn ef-btn-sm" type="submit" disabled>Already in your library</button>
+                    <?php else: ?>
+                      <button class="ef-btn ef-btn-primary ef-btn-sm ef-btn-block" type="submit">
+                        Add to my library</button>
+                    <?php endif; ?>
+                  </form>
+                <?php endforeach; ?>
+              </div>
+            </section>
+          <?php endif; ?>
         <?php endif; ?>
 
         <?php if ($active !== null): $ready = readiness_for($uid); ?>

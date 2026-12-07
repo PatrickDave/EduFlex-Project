@@ -497,3 +497,62 @@ through `topic_progress`, which is already keyed on `user_id`.
 
 Seeded through the `'sql' => [create, seed]` list form that the plan entries in
 `tools/migrate.php` already use, rather than adding a second mechanism.
+
+## 18. `starter_material`, `starter_chunk`, `starter_topic` — ADDED
+
+Patrick's suggestion, 7 December 2026: ship a reviewer or two for each kind of
+examination so a learner can practise on the day they sign up, instead of
+meeting "No data" on every subject area until they find a document of their
+own. He hit this himself: his two materials are a discrete maths handout and
+the capstone manuscript, and neither belongs under a board examination's
+subject areas.
+
+**The text lives in these tables, not in a file.** `resource_chunk.content` is
+already how EduFlex stores what it extracted from an upload, so a starter
+material is simply those rows written ahead of time. Three consequences:
+
+- **Adopting one costs ZERO provider calls.** No upload, no extraction, no
+  topic detection, because the topics are written down with their subject area
+  already attached. Practising on it afterwards costs the same one call per
+  set of eight that any material does.
+- There is no file, so InfinityFree's 10 MB per-file cap is irrelevant and
+  nothing extra has to be uploaded to the server.
+- A learner who adopts one sees a readiness figure as soon as they answer
+  something, rather than a list of unassigned topics.
+
+**`learning_resource.starter_material_id`** records which starter a copy came
+from. It is what lets the picker say "already in your library" and what makes
+adopting twice refusable. NULL for every material a learner uploaded
+themselves, which is all of them until now.
+
+**`storage_path` holds a marker, not an empty string.** The column is NOT NULL
+and a starter copy has no file. An empty string resolves to the project root,
+which both deletion sites skip only because they guard with `is_file()`. The
+marker `(starter material, no file)` says why instead of leaving the next
+reader to work it out.
+
+**`mapped_by` is `'starter'`, not `'auto'`.** `topic_map_auto()` only touches
+topics with no mapping at all, so either value would survive, but the
+distinction says where the placement came from when somebody asks why a topic
+is where it is.
+
+### What may be shipped here
+
+**Nothing copied from a commercial reviewer, ever.** Only text the project may
+lawfully distribute:
+
+1. **Works of the Government of the Philippines.** The Constitution, RA 6713,
+   CSC and PRC issuances. **One thing to confirm, not assume:** the same
+   provision that puts these outside copyright also requires agency approval
+   for commercial exploitation, and EduFlex now has a paid tier. Ask the
+   adviser before Premium ships.
+2. **Openly licensed material** with attribution.
+3. **Prose the team wrote.**
+
+`source_note` and `licence_note` are NOT decoration. They are shown on the
+card, and they are the answer when a panelist asks where this came from. Read
+them before adding a row.
+
+The two seeded materials are a Civil Service General Information primer,
+written from the Constitution and RA 6713, and a UPCAT Mathematics primer
+written from scratch.

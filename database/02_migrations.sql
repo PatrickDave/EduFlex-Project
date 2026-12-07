@@ -476,3 +476,247 @@ FROM exam_track t JOIN (
   SELECT 'prc-let', 'Professional Education',                   33.33, 2 UNION ALL
   SELECT 'prc-let', 'Area of Specialization',                   33.33, 3
 ) v ON v.slug = t.slug;
+
+-- 2026-12-07 Starter materials, so a new learner can practise at once.
+
+-- ---------------------------------------------------------------------------
+-- STARTER MATERIALS  (ADDED 7 December 2026)
+--
+-- Patrick's suggestion: ship a reviewer or two for each kind of examination so
+-- a learner can start practising on the day they sign up, instead of meeting
+-- "No data" on every subject area until they find a document of their own.
+--
+-- THE TEXT LIVES IN THESE TABLES, NOT IN A FILE. resource_chunk.content is
+-- already how EduFlex stores what it extracted, so a starter material is just
+-- those rows written ahead of time. Three consequences, all good:
+--
+--   - Adopting one costs ZERO provider calls. No upload, no extraction, no
+--     topic detection. Practising on it afterwards costs the same one call
+--     per set of eight that any material does.
+--   - There is no file, so InfinityFree's 10 MB per-file cap is irrelevant.
+--   - The topics come with their subject area already attached, so a learner
+--     who adopts one sees a readiness figure immediately.
+--
+-- WHAT MAY BE SHIPPED HERE. Nothing copied from a commercial reviewer, ever.
+-- Only text the project may lawfully distribute: works of the Government of
+-- the Philippines, openly licensed material with attribution, or prose the
+-- team wrote. source_note and licence_note are NOT decoration; they are shown
+-- on screen and they are the answer when a panelist asks where this came from.
+-- See SCHEMA-NOTES.md 18.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS starter_material (
+  starter_material_id INT(11)      NOT NULL AUTO_INCREMENT,
+  slug                VARCHAR(80)  NOT NULL,
+  exam_track_id       INT(11)      NOT NULL,
+  title               VARCHAR(255) NOT NULL,
+  summary             VARCHAR(500) NOT NULL DEFAULT '',
+  -- Where the words came from, shown to the learner.
+  source_note         VARCHAR(500) NOT NULL DEFAULT '',
+  -- Why EduFlex may distribute them. Read this before adding a row.
+  licence_note        VARCHAR(255) NOT NULL DEFAULT '',
+  to_verify           TINYINT(1)   NOT NULL DEFAULT 1,
+  sort_order          INT(11)      NOT NULL DEFAULT 0,
+  PRIMARY KEY (starter_material_id),
+  UNIQUE KEY uq_starter_slug (slug),
+  KEY idx_starter_track (exam_track_id),
+  CONSTRAINT fk_starter_track FOREIGN KEY (exam_track_id)
+    REFERENCES exam_track (exam_track_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS starter_chunk (
+  starter_chunk_id    INT(11) NOT NULL AUTO_INCREMENT,
+  starter_material_id INT(11) NOT NULL,
+  chunk_index         INT(11) NOT NULL,
+  content             TEXT    NOT NULL,
+  word_count          INT(11) NOT NULL DEFAULT 0,
+  PRIMARY KEY (starter_chunk_id),
+  UNIQUE KEY uq_starter_chunk (starter_material_id, chunk_index),
+  CONSTRAINT fk_starter_chunk_material FOREIGN KEY (starter_material_id)
+    REFERENCES starter_material (starter_material_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- The topics a learner gets on adoption, with their subject area already
+-- decided. Written by hand rather than detected, which is the whole reason
+-- adopting one spends no quota.
+CREATE TABLE IF NOT EXISTS starter_topic (
+  starter_topic_id    INT(11)      NOT NULL AUTO_INCREMENT,
+  starter_material_id INT(11)      NOT NULL,
+  topic_name          VARCHAR(255) NOT NULL,
+  subject_area_id     INT(11)          NULL,
+  sort_order          INT(11)      NOT NULL DEFAULT 0,
+  PRIMARY KEY (starter_topic_id),
+  UNIQUE KEY uq_starter_topic (starter_material_id, topic_name),
+  KEY idx_starter_topic_area (subject_area_id),
+  CONSTRAINT fk_starter_topic_material FOREIGN KEY (starter_material_id)
+    REFERENCES starter_material (starter_material_id) ON DELETE CASCADE,
+  CONSTRAINT fk_starter_topic_area FOREIGN KEY (subject_area_id)
+    REFERENCES exam_subject_area (subject_area_id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- starter_material_id on LEARNING_RESOURCE. The FOREIGN KEY is added by
+-- tools/migrate.php, not here, for the reason SCHEMA-NOTES.md 17 gives.
+ALTER TABLE learning_resource
+  ADD COLUMN IF NOT EXISTS starter_material_id INT(11) NULL DEFAULT NULL;
+
+-- ---------------------------------------------------------------------------
+-- STARTER MATERIAL SEED
+--
+-- Two materials, both of which EduFlex may lawfully distribute. Read the
+-- licence_note on each before adding a third. INSERT IGNORE against the
+-- UNIQUE slug, so re-running cannot duplicate.
+-- ---------------------------------------------------------------------------
+
+INSERT IGNORE INTO starter_material
+  (slug, exam_track_id, title, summary, source_note, licence_note, to_verify, sort_order)
+SELECT 'csc-general-information', t.exam_track_id, 'Civil Service: General Information Primer', 'The 1987 Constitution and the Code of Conduct for Public Officials, which is what the General Information part of the Career Service Examination draws on.', 'Written from the 1987 Constitution of the Republic of the Philippines and Republic Act 6713, the Code of Conduct and Ethical Standards for Public Officials and Employees.', 'Works of the Government of the Philippines. Confirm agency approval before any commercial use.', 1, 1
+  FROM exam_track t WHERE t.slug = 'csc-professional';
+
+INSERT IGNORE INTO starter_chunk (starter_material_id, chunk_index, content, word_count)
+SELECT s.starter_material_id, 0, 'The 1987 Constitution and why it comes first. The Constitution of the Republic of the Philippines, ratified in 1987, is the supreme law of the land. Every statute, executive order, local ordinance and administrative rule takes its authority from it, and anything that contradicts it is void. That single idea, constitutional supremacy, is the reason questions about government so often begin here. The document opens with a Preamble, which states the aims of the Filipino people but creates no enforceable rights by itself. Article I defines the national territory. Article II sets out the Declaration of Principles and State Policies: that the Philippines is a democratic and republican State, that sovereignty resides in the people and all government authority emanates from them, that civilian authority is at all times supreme over the military, and that the State shall maintain honesty and integrity in the public service. A principle differs from a policy in how a court treats it. Principles in Article II are generally treated as self-executing statements of the character of the State; many of the policies are not, and need implementing legislation before anyone can sue on them. The distinction matters whenever a question asks whether a provision can be enforced directly or only through a law passed by Congress.', 210
+  FROM starter_material s WHERE s.slug = 'csc-general-information';
+
+INSERT IGNORE INTO starter_chunk (starter_material_id, chunk_index, content, word_count)
+SELECT s.starter_material_id, 1, 'The Bill of Rights. Article III is the part of the Constitution that limits what government may do to a person. It protects life, liberty and property, and no person may be deprived of any of them without due process of law, nor denied the equal protection of the laws. Due process has two faces. Procedural due process asks whether a fair method was followed: notice, an opportunity to be heard, and an impartial decision maker. Substantive due process asks whether the rule itself is reasonable and serves a lawful purpose. A penalty imposed without a hearing fails the first; a rule that is arbitrary on its face fails the second. Other guarantees follow. Searches and seizures require a warrant issued on probable cause, personally determined by a judge, describing the place and the persons or things with particularity. The privacy of communication is protected. Speech, expression, the press, assembly and petition are protected. No law may be made respecting an establishment of religion or prohibiting its free exercise. A person accused of a crime is presumed innocent, must be informed of the accusation, and may not be compelled to testify against themselves. Excessive fines and cruel, degrading or inhuman punishment are forbidden, and no person may be imprisoned for debt or for non-payment of a poll tax.', 218
+  FROM starter_material s WHERE s.slug = 'csc-general-information';
+
+INSERT IGNORE INTO starter_chunk (starter_material_id, chunk_index, content, word_count)
+SELECT s.starter_material_id, 2, 'The three branches of government. Power is separated so that no single office holds all of it, and each branch checks the others. Legislative power is vested in Congress, which has two chambers. The Senate has twenty-four senators elected at large for six-year terms, with a limit of two consecutive terms. The House of Representatives has members elected from legislative districts together with party-list representatives, serving three-year terms, limited to three consecutive terms. A bill becomes law when both chambers pass it and the President signs it, or when Congress overrides a veto by two-thirds of each chamber voting separately. Executive power is vested in the President, elected for a single six-year term and not eligible for re-election. The Vice-President is elected separately and may serve two consecutive terms. The President appoints department heads, commands the armed forces, and may grant reprieves and pardons after conviction, except in impeachment. Judicial power is vested in the Supreme Court and in lower courts established by law. The Supreme Court is composed of a Chief Justice and fourteen Associate Justices. Judicial power includes the duty to settle actual controversies and to determine whether any branch of government has acted with grave abuse of discretion amounting to lack or excess of jurisdiction.', 208
+  FROM starter_material s WHERE s.slug = 'csc-general-information';
+
+INSERT IGNORE INTO starter_chunk (starter_material_id, chunk_index, content, word_count)
+SELECT s.starter_material_id, 3, 'Republic Act 6713 and the eight norms of conduct. The Code of Conduct and Ethical Standards for Public Officials and Employees, enacted in 1989, states the standard expected of everyone in government service. It declares that public office is a public trust, and sets out eight norms that every official and employee is expected to observe. Commitment to public interest means acting with the highest degree of excellence and loyalty to the public, and always putting the public interest above personal interest. Professionalism means performing duties with skill and dedication, and discouraging wrong perceptions of one role as a means of personal gain. Justness and sincerity means remaining true to the people, acting with justice, and refraining from doing acts contrary to law, good morals and public policy. Political neutrality means providing service to everyone without unfair discrimination and regardless of party affiliation. Responsiveness to the public means extending prompt, courteous and adequate service and providing information on policies in understandable terms. Nationalism and patriotism means being loyal to the Republic and to the Filipino people. Commitment to democracy means upholding the Constitution and putting loyalty to country above loyalty to persons or party. Simple living means leading modest lives appropriate to one position and income.', 204
+  FROM starter_material s WHERE s.slug = 'csc-general-information';
+
+INSERT IGNORE INTO starter_chunk (starter_material_id, chunk_index, content, word_count)
+SELECT s.starter_material_id, 4, 'Duties, prohibitions and accountability under RA 6713. Beyond the norms, the law imposes concrete duties that appear often in examinations because they are specific and checkable. Officials and employees must act promptly on letters and requests, replying within fifteen working days from receipt. They must process documents and papers expeditiously, and must attend to anyone who wants to transact business during office hours, including at lunch. They must submit annually a sworn Statement of Assets, Liabilities and Net Worth, together with a disclosure of business interests and financial connections, and identify relatives in government within the fourth civil degree. The prohibitions are equally concrete. An official may not have a financial or material interest in any transaction requiring the approval of their office. They may not engage in outside employment or private practice that conflicts with their functions. They may not disclose or misuse confidential information to further a private interest. They may not solicit or accept, directly or indirectly, any gift, gratuity, favour, loan or anything of monetary value in the course of official duties, or in connection with any transaction affected by their office. Where a conflict of interest arises, the official is required to resign the private position or divest the holding within sixty days of assuming office.', 210
+  FROM starter_material s WHERE s.slug = 'csc-general-information';
+
+INSERT IGNORE INTO starter_chunk (starter_material_id, chunk_index, content, word_count)
+SELECT s.starter_material_id, 5, 'The civil service and public accountability. Article IX of the Constitution creates three independent constitutional commissions: the Civil Service Commission, the Commission on Elections and the Commission on Audit. The Civil Service Commission is the central personnel agency of the government. Appointments in the civil service are made only according to merit and fitness, to be determined as far as practicable by competitive examination, except for positions that are policy-determining, primarily confidential or highly technical. The civil service embraces all branches, subdivisions, instrumentalities and agencies of the government, including government-owned or controlled corporations with original charters. No officer or employee in the civil service may be removed or suspended except for cause provided by law. Officers and employees may not engage directly or indirectly in any electioneering or partisan political activity, and the right to self-organisation is recognised. Article XI states that public office is a public trust, and that public officers must at all times be accountable to the people, serve them with utmost responsibility, integrity, loyalty and efficiency, act with patriotism and justice, and lead modest lives. The President, Vice-President, members of the Supreme Court, members of the constitutional commissions and the Ombudsman may be removed from office on impeachment for, and conviction of, culpable violation of the Constitution, treason, bribery, graft and corruption, other high crimes or betrayal of public trust.', 224
+  FROM starter_material s WHERE s.slug = 'csc-general-information';
+
+INSERT IGNORE INTO starter_topic
+  (starter_material_id, topic_name, subject_area_id, sort_order)
+SELECT s.starter_material_id, 'Constitutional Supremacy and State Policies', a.subject_area_id, 1
+  FROM starter_material s
+  JOIN exam_track t ON t.exam_track_id = s.exam_track_id
+  JOIN exam_subject_area a ON a.exam_track_id = t.exam_track_id AND a.name = 'General Information'
+ WHERE s.slug = 'csc-general-information';
+
+INSERT IGNORE INTO starter_topic
+  (starter_material_id, topic_name, subject_area_id, sort_order)
+SELECT s.starter_material_id, 'The Bill of Rights and Due Process', a.subject_area_id, 2
+  FROM starter_material s
+  JOIN exam_track t ON t.exam_track_id = s.exam_track_id
+  JOIN exam_subject_area a ON a.exam_track_id = t.exam_track_id AND a.name = 'General Information'
+ WHERE s.slug = 'csc-general-information';
+
+INSERT IGNORE INTO starter_topic
+  (starter_material_id, topic_name, subject_area_id, sort_order)
+SELECT s.starter_material_id, 'The Three Branches of Government', a.subject_area_id, 3
+  FROM starter_material s
+  JOIN exam_track t ON t.exam_track_id = s.exam_track_id
+  JOIN exam_subject_area a ON a.exam_track_id = t.exam_track_id AND a.name = 'General Information'
+ WHERE s.slug = 'csc-general-information';
+
+INSERT IGNORE INTO starter_topic
+  (starter_material_id, topic_name, subject_area_id, sort_order)
+SELECT s.starter_material_id, 'RA 6713: The Eight Norms of Conduct', a.subject_area_id, 4
+  FROM starter_material s
+  JOIN exam_track t ON t.exam_track_id = s.exam_track_id
+  JOIN exam_subject_area a ON a.exam_track_id = t.exam_track_id AND a.name = 'General Information'
+ WHERE s.slug = 'csc-general-information';
+
+INSERT IGNORE INTO starter_topic
+  (starter_material_id, topic_name, subject_area_id, sort_order)
+SELECT s.starter_material_id, 'RA 6713: Duties, Prohibitions and Divestment', a.subject_area_id, 5
+  FROM starter_material s
+  JOIN exam_track t ON t.exam_track_id = s.exam_track_id
+  JOIN exam_subject_area a ON a.exam_track_id = t.exam_track_id AND a.name = 'General Information'
+ WHERE s.slug = 'csc-general-information';
+
+INSERT IGNORE INTO starter_topic
+  (starter_material_id, topic_name, subject_area_id, sort_order)
+SELECT s.starter_material_id, 'The Civil Service and Public Accountability', a.subject_area_id, 6
+  FROM starter_material s
+  JOIN exam_track t ON t.exam_track_id = s.exam_track_id
+  JOIN exam_subject_area a ON a.exam_track_id = t.exam_track_id AND a.name = 'General Information'
+ WHERE s.slug = 'csc-general-information';
+
+INSERT IGNORE INTO starter_material
+  (slug, exam_track_id, title, summary, source_note, licence_note, to_verify, sort_order)
+SELECT 'upcat-mathematics', t.exam_track_id, 'UPCAT Mathematics Primer', 'Arithmetic, algebra and plane geometry, written as a refresher for the Mathematics part of a college entrance test.', 'Written for EduFlex by the project team. No text is reproduced from any published reviewer.', 'Original work of the project team.', 1, 2
+  FROM exam_track t WHERE t.slug = 'upcat';
+
+INSERT IGNORE INTO starter_chunk (starter_material_id, chunk_index, content, word_count)
+SELECT s.starter_material_id, 0, 'Operations on real numbers. The real numbers include the counting numbers, zero, the negative whole numbers, fractions, and numbers such as the square root of two that cannot be written as a fraction. Arithmetic on them follows a fixed order: brackets first, then exponents and roots, then multiplication and division from left to right, then addition and subtraction from left to right. Changing that order changes the answer, which is why most careless mistakes in an entrance test are order-of-operations mistakes rather than mistakes of understanding. Signs follow simple rules. A negative times a negative is positive; a negative times a positive is negative. Subtracting a negative is the same as adding. When adding two numbers of opposite sign, subtract the smaller absolute value from the larger and keep the sign of the larger. Fractions add only when their denominators match, so find a common denominator first. To multiply fractions, multiply the numerators and the denominators. To divide by a fraction, multiply by its reciprocal. Exponents obey their own rules: multiplying powers of the same base adds the exponents, dividing subtracts them, and raising a power to a power multiplies them. Any non-zero number raised to the power zero is one, and a negative exponent means the reciprocal of the positive power.', 212
+  FROM starter_material s WHERE s.slug = 'upcat-mathematics';
+
+INSERT IGNORE INTO starter_chunk (starter_material_id, chunk_index, content, word_count)
+SELECT s.starter_material_id, 1, 'Ratio, proportion and percentage. A ratio compares two quantities of the same kind, written three to four or as the fraction three over four. A proportion states that two ratios are equal. The cross products of a true proportion are equal, which is what lets an unknown term be found: if a over b equals c over d, then a times d equals b times c. A percentage is a ratio whose second term is one hundred. To convert a decimal to a percentage, multiply by one hundred; to go the other way, divide. Three questions cover almost every percentage problem: what is a given percentage of a number, what percentage one number is of another, and what the whole is when a part and its percentage are known. Each is the same equation, part equals rate times whole, rearranged. Percentage increase and decrease are measured against the original amount, not the new one. A price that rises from eighty to one hundred has risen by twenty over eighty, which is twenty-five per cent, while the same price falling from one hundred to eighty has fallen by twenty per cent. The two are not the same, and a test will exploit the assumption that they are. Successive changes multiply rather than add: a ten per cent rise followed by a ten per cent fall leaves ninety-nine per cent of the original, not one hundred.', 234
+  FROM starter_material s WHERE s.slug = 'upcat-mathematics';
+
+INSERT IGNORE INTO starter_chunk (starter_material_id, chunk_index, content, word_count)
+SELECT s.starter_material_id, 2, 'Linear equations and inequalities. An equation states that two expressions are equal, and solving one means finding the values that make the statement true. The method is to keep the equation balanced: whatever is done to one side must be done to the other. Collect the unknown on one side, collect the constants on the other, then divide by the coefficient. A linear equation in one unknown has at most one solution. If simplifying leaves a statement that is always true, such as five equals five, every number is a solution. If it leaves a statement that is never true, such as five equals six, there is no solution at all. Both cases appear in entrance tests precisely because they look like mistakes. An inequality is solved the same way with one extra rule: multiplying or dividing both sides by a negative number reverses the direction of the inequality. The solution is a range rather than a point, and is often written in interval form or drawn on a number line, with a hollow circle for a strict inequality and a filled circle when the endpoint is included. The graph of a linear equation in two unknowns is a straight line. Its slope is the change in y divided by the change in x between any two points on it. A positive slope rises from left to right, a negative slope falls, a horizontal line has slope zero, and a vertical line has no defined slope.', 246
+  FROM starter_material s WHERE s.slug = 'upcat-mathematics';
+
+INSERT IGNORE INTO starter_chunk (starter_material_id, chunk_index, content, word_count)
+SELECT s.starter_material_id, 3, 'Systems of equations and word problems. Two linear equations in two unknowns can be solved by substitution, by elimination, or by graphing. Substitution expresses one unknown in terms of the other and puts it into the second equation. Elimination adds or subtracts multiples of the equations so that one unknown cancels. Graphing finds the point where the two lines cross. Three outcomes are possible. The lines cross at one point and there is one solution. The lines are parallel, never meet, and there is no solution. The two equations describe the same line, and every point on it is a solution. Recognising the second and third cases from the coefficients alone saves time. Word problems become algebra once the unknown is named. Write down what the letter stands for, including its unit, then translate each sentence into an equation. Age problems usually need an expression for the same person at a different time. Work problems add rates rather than times: if one worker finishes in six hours and another in three, their combined rate is one sixth plus one third of the job per hour. Mixture problems track the amount of the pure substance, not the volume of the mixture. Distance problems rest on distance equals rate times time, and the usual trap is a question that gives two of the three in different units.', 225
+  FROM starter_material s WHERE s.slug = 'upcat-mathematics';
+
+INSERT IGNORE INTO starter_chunk (starter_material_id, chunk_index, content, word_count)
+SELECT s.starter_material_id, 4, 'Plane geometry: angles, triangles and circles. Two angles are complementary when they sum to ninety degrees and supplementary when they sum to one hundred and eighty. When two lines cross, the opposite angles are equal. When a line crosses two parallel lines, corresponding angles are equal, alternate interior angles are equal, and co-interior angles are supplementary. The angles of any triangle sum to one hundred and eighty degrees, and an exterior angle equals the sum of the two interior angles not next to it. A triangle is equilateral when all three sides are equal, isosceles when two are, and scalene when none are. The longest side lies opposite the largest angle. Any two sides together must be longer than the third, which is the triangle inequality. In a right triangle the square on the hypotenuse equals the sum of the squares on the other two sides. Certain whole-number triples recur often enough to memorise, including three-four-five and five-twelve-thirteen, along with their multiples. A circle is the set of points at a fixed distance, the radius, from a centre. A diameter is twice the radius. A chord joins two points on the circle, a tangent touches at exactly one point and is perpendicular to the radius at that point. An angle at the centre is twice the angle at the circumference standing on the same arc, and any angle in a semicircle is a right angle.', 235
+  FROM starter_material s WHERE s.slug = 'upcat-mathematics';
+
+INSERT IGNORE INTO starter_chunk (starter_material_id, chunk_index, content, word_count)
+SELECT s.starter_material_id, 5, 'Perimeter, area and volume. Perimeter is the distance around a flat shape, area is the surface it covers, and volume is the space a solid occupies. Perimeter is measured in units, area in square units and volume in cubic units, and an answer in the wrong kind of unit is wrong however good the arithmetic. The area of a rectangle is length times width, and of a square the side squared. The area of a triangle is one half the base times the perpendicular height, where the height is measured at a right angle to the chosen base and may fall outside the triangle. The area of a parallelogram is base times perpendicular height; of a trapezium, one half the sum of the parallel sides times the distance between them. For a circle, the circumference is two times pi times the radius and the area is pi times the radius squared. For solids, the volume of a rectangular box is length times width times height, of a cylinder the area of the circular base times the height, and of a cone or pyramid one third of the base area times the height. The volume of a sphere is four thirds pi times the radius cubed. Scaling is a common trap. Doubling every length of a shape multiplies its area by four and its volume by eight, because area grows with the square of the scale factor and volume with the cube.', 241
+  FROM starter_material s WHERE s.slug = 'upcat-mathematics';
+
+INSERT IGNORE INTO starter_topic
+  (starter_material_id, topic_name, subject_area_id, sort_order)
+SELECT s.starter_material_id, 'Operations on Real Numbers', a.subject_area_id, 1
+  FROM starter_material s
+  JOIN exam_track t ON t.exam_track_id = s.exam_track_id
+  JOIN exam_subject_area a ON a.exam_track_id = t.exam_track_id AND a.name = 'Mathematics'
+ WHERE s.slug = 'upcat-mathematics';
+
+INSERT IGNORE INTO starter_topic
+  (starter_material_id, topic_name, subject_area_id, sort_order)
+SELECT s.starter_material_id, 'Ratio, Proportion and Percentage', a.subject_area_id, 2
+  FROM starter_material s
+  JOIN exam_track t ON t.exam_track_id = s.exam_track_id
+  JOIN exam_subject_area a ON a.exam_track_id = t.exam_track_id AND a.name = 'Mathematics'
+ WHERE s.slug = 'upcat-mathematics';
+
+INSERT IGNORE INTO starter_topic
+  (starter_material_id, topic_name, subject_area_id, sort_order)
+SELECT s.starter_material_id, 'Linear Equations and Inequalities', a.subject_area_id, 3
+  FROM starter_material s
+  JOIN exam_track t ON t.exam_track_id = s.exam_track_id
+  JOIN exam_subject_area a ON a.exam_track_id = t.exam_track_id AND a.name = 'Mathematics'
+ WHERE s.slug = 'upcat-mathematics';
+
+INSERT IGNORE INTO starter_topic
+  (starter_material_id, topic_name, subject_area_id, sort_order)
+SELECT s.starter_material_id, 'Systems of Equations and Word Problems', a.subject_area_id, 4
+  FROM starter_material s
+  JOIN exam_track t ON t.exam_track_id = s.exam_track_id
+  JOIN exam_subject_area a ON a.exam_track_id = t.exam_track_id AND a.name = 'Mathematics'
+ WHERE s.slug = 'upcat-mathematics';
+
+INSERT IGNORE INTO starter_topic
+  (starter_material_id, topic_name, subject_area_id, sort_order)
+SELECT s.starter_material_id, 'Plane Geometry: Angles, Triangles and Circles', a.subject_area_id, 5
+  FROM starter_material s
+  JOIN exam_track t ON t.exam_track_id = s.exam_track_id
+  JOIN exam_subject_area a ON a.exam_track_id = t.exam_track_id AND a.name = 'Mathematics'
+ WHERE s.slug = 'upcat-mathematics';
+
+INSERT IGNORE INTO starter_topic
+  (starter_material_id, topic_name, subject_area_id, sort_order)
+SELECT s.starter_material_id, 'Perimeter, Area and Volume', a.subject_area_id, 6
+  FROM starter_material s
+  JOIN exam_track t ON t.exam_track_id = s.exam_track_id
+  JOIN exam_subject_area a ON a.exam_track_id = t.exam_track_id AND a.name = 'Mathematics'
+ WHERE s.slug = 'upcat-mathematics';
+
