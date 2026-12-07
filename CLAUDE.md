@@ -68,6 +68,71 @@ silently undo a correction and the learner would have no way of knowing why.
   could not see which area was selected. 190px minimum now, confirmed by
   measuring the rendered element rather than by looking.
 
+### The weighted mock examination (Stage D)
+
+`track_exam_allocation()` splits a paper across SUBJECT AREAS by their
+weights, then splits each area's share evenly across the topics under it.
+Splitting straight across topics would let an area with six topics quietly
+outweigh one with two, which is the opposite of what a Table of
+Specifications says.
+
+`track_allocate()` is largest remainder, not rounding: a 50-question
+examination that produces 49 is a defect somebody notices on the day. Ties go
+to the earlier key so the same inputs always give the same paper.
+
+An area with none of the learner's topics is dropped and its weight shared
+among the areas that do have some, or a learner who has uploaded material on
+two of four areas would get a paper half the length they asked for.
+
+**It is wired into `assess_plan()` and returns null rather than failing.** A
+learner with no examination, or none of their topics mapped, gets the even
+split exactly as before. **Nobody is worse off for not using the feature.**
+
+**A KNOWN LIMIT, stated rather than hidden:** the topics are still chosen
+weakest-first and capped at `EXAMX_MAX_TOPICS`, so the weighting runs across
+whichever areas those topics happen to cover. Choosing topics per area would
+also change how long an examination is, which is a bigger change.
+
+### Exam readiness (Stage E)
+
+```
+areaMastery = SUM(mastery_i * scored_i) / SUM(scored_i)
+readiness   = SUM(weight_a * areaMastery_a) / SUM(weight_a)
+```
+
+over the areas that HAVE data, and nothing else. `tests/tracks_test.php`
+holds the arithmetic worked out by hand, the same way `attempts_test.php`
+does for mastery: 56.00 where a plain average of two areas would say 55.00,
+and 86.25 for an area where a plain mean of its topics would say 60.00.
+
+**Weighted by scored items, not a plain average.** A topic answered twenty
+times says more about an area than one answered five times. It also
+neutralises the duplicate-topic problem recorded at the top of
+SCHEMA-NOTES.md: one topic found in two uploads is two rows, and a weighted
+mean handles that where a plain mean counts it twice.
+
+**An area under `MASTERY_MIN_ITEMS` is EXCLUDED, never counted as zero.**
+Counting it as zero would claim a learner is bad at something they have not
+started. It reports "No data" and the coverage figure says how much of the
+paper the score speaks for. 72 covering 40 per cent is a very different claim
+from 72 covering all of it, and the screen says which. The test asserts both
+the right answer and the wrong one it would have given.
+
+`readiness_next_area()` prioritises `(100 - mastery) * weight`, so a 60 in a
+quarter of the paper beats a 55 in a twentieth. An area with no data outranks
+every area with some, because you cannot be ready for a part you never
+touched.
+
+### One bug worth remembering from Stage D
+
+**Weighting must never be load-bearing.** The first version let a
+PDOException out of `track_exam_allocation()`, so on any install whose code
+was newer than its database EVERY mock examination died instead of quietly
+building the paper it always had. A test fixture without the exam tables hit
+it first, which is the same fault wearing a smaller hat. It now catches
+everything, logs, and returns null. `tests/tracks_test.php` renames
+`user_exam_track` out of the way and asserts the fallback.
+
 ### Still placeholders
 
 Every seeded weight is split evenly and carries `to_verify = 1`, and

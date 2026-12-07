@@ -162,6 +162,105 @@ $chosenIds = array_map(static fn(array $r): int => (int) $r['exam_track_id'], $m
           </section>
         <?php endif; ?>
 
+        <?php if ($active !== null): $ready = readiness_for($uid); ?>
+          <?php if ($ready['ok']): $nextArea = readiness_next_area($ready); ?>
+            <section class="ef-card">
+              <div class="ef-track-active-head">
+                <div>
+                  <h3>Exam readiness</h3>
+                  <p class="ef-second">Your mastery in each subject area, weighted by how
+                     much of the examination that area is worth.</p>
+                </div>
+                <div class="ef-readiness ef-readiness-<?= e((string) $ready['band']) ?>">
+                  <?php if ($ready['readiness'] === null): ?>
+                    <span class="ef-countdown-word">No data yet</span>
+                    <span class="ef-countdown-date">Answer <?= (int) MASTERY_MIN_ITEMS ?> questions in an area</span>
+                  <?php else: ?>
+                    <span class="ef-countdown-num"><?= number_format((float) $ready['readiness'], 0) ?></span>
+                    <span class="ef-countdown-unit"><?= e(mastery_band_label((string) $ready['band'])) ?></span>
+                    <span class="ef-countdown-date">
+                      covering <?= number_format($ready['coverage'], 0) ?>% of the paper
+                    </span>
+                  <?php endif; ?>
+                </div>
+              </div>
+
+              <?php /* The coverage figure is the honest half of the score. A
+                       readiness of 72 over 40 per cent of the paper is a very
+                       different claim from 72 over all of it. */ ?>
+              <?php if ($ready['readiness'] !== null && $ready['coverage'] < 99.995): ?>
+                <p class="ef-note ef-note-warn">
+                  This score speaks for <?= number_format($ready['coverage'], 0) ?>% of the
+                  examination. The subject areas marked "No data" are left out of it
+                  rather than counted as zero, because not having started an area is
+                  not the same as being weak at it.
+                </p>
+              <?php endif; ?>
+
+              <table class="ef-table">
+                <thead>
+                  <tr>
+                    <th>Subject area</th><th class="ef-num">Weight</th>
+                    <th class="ef-num">Topics</th><th class="ef-num">Answered</th>
+                    <th class="ef-num">Mastery</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <?php foreach ($ready['areas'] as $area): ?>
+                    <tr>
+                      <td>
+                        <?= e((string) $area['name']) ?>
+                        <?php if ($nextArea !== null
+                                  && (int) $nextArea['subject_area_id'] === (int) $area['subject_area_id']): ?>
+                          <span class="ef-chip">Study this next</span>
+                        <?php endif; ?>
+                      </td>
+                      <td class="ef-num"><?= number_format((float) $area['weight_percent'], 2) ?>%</td>
+                      <td class="ef-num"><?= (int) $area['topics'] ?></td>
+                      <td class="ef-num"><?= (int) $area['scored_items'] ?></td>
+                      <td class="ef-num">
+                        <?php if ($area['mastery'] === null): ?>
+                          <span class="ef-band ef-band-none">No data</span>
+                        <?php else: ?>
+                          <span class="ef-band ef-band-<?= e((string) $area['band']) ?>">
+                            <?= number_format((float) $area['mastery'], 2) ?>
+                          </span>
+                        <?php endif; ?>
+                      </td>
+                    </tr>
+                  <?php endforeach; ?>
+                </tbody>
+              </table>
+
+              <?php if ($nextArea !== null): ?>
+                <p class="ef-note">
+                  <strong>Next:</strong> <?= e((string) $nextArea['name']) ?>.
+                  <?php if (!$nextArea['has_data']): ?>
+                    You have not answered enough here yet, and it is worth
+                    <?= number_format((float) $nextArea['weight_percent'], 0) ?>% of the paper.
+                  <?php else: ?>
+                    It is your weakest area once its
+                    <?= number_format((float) $nextArea['weight_percent'], 0) ?>% share of the
+                    paper is taken into account.
+                  <?php endif; ?>
+                </p>
+              <?php endif; ?>
+
+              <?php if ($ready['unmapped'] > 0): ?>
+                <p class="ef-note ef-note-warn">
+                  <?= (int) $ready['unmapped'] ?>
+                  of your topics <?= $ready['unmapped'] === 1 ? 'is' : 'are' ?>
+                  not under any subject area of this examination, so
+                  <?= $ready['unmapped'] === 1 ? 'it counts' : 'they count' ?>
+                  towards nothing above. Place <?= $ready['unmapped'] === 1 ? 'it' : 'them' ?>
+                  below, or leave <?= $ready['unmapped'] === 1 ? 'it' : 'them' ?>
+                  out on purpose.
+                </p>
+              <?php endif; ?>
+            </section>
+          <?php endif; ?>
+        <?php endif; ?>
+
         <?php if ($active !== null): $view = topic_map_overview($uid, (int) $active['exam_track_id']); ?>
           <section class="ef-card">
             <div class="ef-track-active-head">

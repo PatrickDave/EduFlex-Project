@@ -580,17 +580,60 @@ function assess_plan(int $userId, string $kind, ?int $resourceId): array
         $mcTotal = 0;
     }
 
-    $mcShare = exam_share_questions($mcTotal, $n) ?: array_fill(0, $n, 0);
-    $idShare = exam_share_questions($idTotal, $n) ?: array_fill(0, $n, 0);
+    /* Weight the paper by the subject areas of the learner's examination,
+       when they have one. Revision sheet item 1 (FEROLINO).
+     *
+     * track_exam_allocation() returns null for a learner with no examination
+     * chosen, or with none of their topics mapped, and the even split below
+     * then runs exactly as it always has. Nobody is worse off for not using
+     * the feature.
+     *
+     * Called twice rather than once and split afterwards, so the 70/30 mix of
+     * multiple choice to identification stays exact rather than drifting by a
+     * question or two per topic.
+     *
+     * A KNOWN LIMIT, worth stating rather than hiding: the topics above were
+     * already chosen weakest-first and capped at EXAMX_MAX_TOPICS, so the
+     * weighting runs across whichever areas those topics happen to cover. A
+     * learner whose ten weakest topics all sit in one area gets a paper
+     * weighted within that area. Choosing topics per area instead would also
+     * change how long an examination is, which is a bigger change than this. */
+    $weighting = null;
+    $mcAlloc   = null;
+    $idAlloc   = null;
+    if ($isExam) {
+        require_once __DIR__ . '/tracks.php';
+        $mcAlloc = track_exam_allocation($userId, $topics, $mcTotal);
+        $idAlloc = track_exam_allocation($userId, $topics, $idTotal);
+        if ($mcAlloc !== null && $idAlloc !== null) {
+            $weighting = $mcAlloc;
+            foreach ($weighting['areas'] as $i => $area) {
+                $weighting['areas'][$i]['questions'] +=
+                    (int) ($idAlloc['areas'][$i]['questions'] ?? 0);
+            }
+        }
+    }
 
     $need = [];
-    for ($i = 0; $i < $n; $i++) {
-        $need[] = ['mc' => (int) ($mcShare[$i] ?? 0), 'id' => (int) ($idShare[$i] ?? 0)];
+    if ($weighting !== null) {
+        foreach ($topics as $topic) {
+            $tid    = (int) $topic['topic_progress_id'];
+            $need[] = [
+                'mc' => (int) ($mcAlloc['shares'][$tid] ?? 0),
+                'id' => (int) ($idAlloc['shares'][$tid] ?? 0),
+            ];
+        }
+    } else {
+        $mcShare = exam_share_questions($mcTotal, $n) ?: array_fill(0, $n, 0);
+        $idShare = exam_share_questions($idTotal, $n) ?: array_fill(0, $n, 0);
+        for ($i = 0; $i < $n; $i++) {
+            $need[] = ['mc' => (int) ($mcShare[$i] ?? 0), 'id' => (int) ($idShare[$i] ?? 0)];
+        }
     }
 
     return [
         'ok' => true, 'error' => null, 'kind' => $kind, 'target' => $target,
-        'topics' => $topics, 'need' => $need,
+        'topics' => $topics, 'need' => $need, 'weighting' => $weighting,
     ];
 }
 

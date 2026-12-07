@@ -511,6 +511,220 @@ check('it shows only this learner\'s topics', (function () use ($view) {
     return true;
 })());
 
+/* ------------------------------------------- allocation, weighting, readiness */
+
+section('Splitting a whole number across weights loses nothing');
+
+check('an even four-way split of 20 is five each',
+    array_values(track_allocate(20, ['a' => 25, 'b' => 25, 'c' => 25, 'd' => 25]))
+    === [5, 5, 5, 5]);
+
+/* 50 across 33.34 / 33.33 / 33.33: exact shares are 16.67, 16.665, 16.665.
+   Floors are 16, 16, 16 = 48, so two remainders are paid out, largest first. */
+check('an uneven three-way split of 50 still sums to 50', (function () {
+    $out = track_allocate(50, ['a' => 33.34, 'b' => 33.33, 'c' => 33.33]);
+    return array_sum($out) === 50;
+})());
+check('and the biggest remainder gets the first spare question',
+    track_allocate(50, ['a' => 33.34, 'b' => 33.33, 'c' => 33.33])['a'] === 17);
+
+check('a 70/30 split of 10 is 7 and 3',
+    array_values(track_allocate(10, ['big' => 70, 'small' => 30])) === [7, 3]);
+
+check('nothing to give out gives everyone nothing',
+    array_values(track_allocate(0, ['a' => 50, 'b' => 50])) === [0, 0]);
+check('weights that are all zero give nothing rather than dividing by zero',
+    array_values(track_allocate(10, ['a' => 0, 'b' => 0])) === [0, 0]);
+check('more areas than questions still sums correctly', (function () {
+    $out = track_allocate(3, ['a' => 25, 'b' => 25, 'c' => 25, 'd' => 25]);
+    return array_sum($out) === 3;
+})());
+check('it is reproducible: the same input twice gives the same answer',
+    track_allocate(50, ['a' => 33.34, 'b' => 33.33, 'c' => 33.33])
+    === track_allocate(50, ['a' => 33.34, 'b' => 33.33, 'c' => 33.33]));
+
+section('A weighted examination follows the subject areas, not the topic count');
+
+/* Learner 3: a track with a deliberately LOPSIDED weighting, so an even
+   split across topics and a weighted split cannot be confused.
+   Heavy 60%, with 3 topics.   Light 40%, with 1 topic.
+   An even split across 4 topics would give the light area a quarter. */
+$pdo->exec("INSERT INTO user (user_id, email) VALUES (3, 'c@test')");
+$pdo->exec("INSERT INTO exam_track (exam_track_id, slug, name, category, created_by_user_id, created_at)
+            VALUES (30, 'lopsided', 'Lopsided Exam', 'certification', NULL, '2026-12-07 09:00:00')");
+$pdo->exec("INSERT INTO exam_subject_area (subject_area_id, exam_track_id, name, weight_percent, sort_order)
+            VALUES (301, 30, 'Heavy', 60.0, 1), (302, 30, 'Light', 40.0, 2)");
+$pdo->exec("INSERT INTO learning_resource (resource_id, user_id, title) VALUES (3, 3, 'Reviewer')");
+$pdo->exec("INSERT INTO topic_progress (topic_progress_id, user_id, resource_id, topic_name, mastery_score, scored_items) VALUES
+    (301, 3, 3, 'Heavy one',   40.0, 10),
+    (302, 3, 3, 'Heavy two',   60.0, 10),
+    (303, 3, 3, 'Heavy three', 80.0, 10),
+    (304, 3, 3, 'Light one',   50.0, 10),
+    (305, 3, 3, 'Orphan topic', 30.0, 10)");
+$pdo->exec("INSERT INTO topic_subject_area (topic_progress_id, subject_area_id, mapped_by, mapped_at) VALUES
+    (301, 301, 'auto', '2026-12-07 09:00:00'),
+    (302, 301, 'auto', '2026-12-07 09:00:00'),
+    (303, 301, 'auto', '2026-12-07 09:00:00'),
+    (304, 302, 'auto', '2026-12-07 09:00:00')");
+track_choose(3, 30, null, $today);
+
+$topics3 = [];
+foreach ([301, 302, 303, 304, 305] as $tid) {
+    $topics3[] = ['topic_progress_id' => $tid];
+}
+
+$alloc = track_exam_allocation(3, $topics3, 50);
+check('an allocation is produced', $alloc !== null);
+check('it hands out exactly the number asked for',
+    array_sum($alloc['shares']) === 50);
+check('the heavy area gets 60 per cent, not three quarters',
+    $alloc['areas'][0]['questions'] === 30);
+check('and the light area gets 40 per cent on its single topic',
+    $alloc['areas'][1]['questions'] === 20);
+check('the light area\'s one topic carries all twenty', $alloc['shares'][304] === 20);
+check('the heavy area\'s thirty are split evenly across its three topics',
+    $alloc['shares'][301] === 10 && $alloc['shares'][302] === 10 && $alloc['shares'][303] === 10);
+check('a topic belonging to no subject area gets nothing',
+    $alloc['shares'][305] === 0);
+check('and is counted so the screen can say so', $alloc['unmapped'] === 1);
+
+check('an area with none of the learner\'s topics does not shorten the exam',
+    (function () use ($pdo) {
+        // Add a third area nobody has topics for. The 50 must still be 50.
+        $pdo->exec("INSERT INTO exam_subject_area (subject_area_id, exam_track_id, name, weight_percent, sort_order)
+                    VALUES (303, 30, 'Untouched', 50.0, 3)");
+        $topics = [];
+        foreach ([301, 302, 303, 304] as $tid) { $topics[] = ['topic_progress_id' => $tid]; }
+        $a = track_exam_allocation(3, $topics, 50);
+        $pdo->exec("DELETE FROM exam_subject_area WHERE subject_area_id = 303");
+        return $a !== null && array_sum($a['shares']) === 50;
+    })());
+
+check('a learner with no examination chosen gets no allocation, not an error',
+    track_exam_allocation(2, [['topic_progress_id' => 201]], 50) === null);
+
+check('a learner whose topics are all unmapped gets none either', (function () use ($pdo) {
+    $pdo->exec("INSERT INTO user (user_id, email) VALUES (4, 'd@test')");
+    $pdo->exec("INSERT INTO learning_resource (resource_id, user_id, title) VALUES (4, 4, 'R')");
+    $pdo->exec("INSERT INTO topic_progress (topic_progress_id, user_id, resource_id, topic_name)
+                VALUES (401, 4, 4, 'Nothing mapped')");
+    track_choose(4, 30, null, null);
+    return track_exam_allocation(4, [['topic_progress_id' => 401]], 50) === null;
+})());
+
+section('Exam readiness, worked out by hand');
+
+/*  Heavy, weight 60: three topics, each with 10 scored items.
+      (40*10 + 60*10 + 80*10) / 30 = 1800/30 = 60.00
+    Light, weight 40: one topic, 10 scored items.
+      (50*10) / 10 = 50.00
+    Readiness = (60*60.00 + 40*50.00) / (60+40)
+              = (3600 + 2000) / 100 = 56.00
+    Coverage  = 100%, because both areas have data.                        */
+
+$r = readiness_for(3);
+check('it computes', $r['ok'] === true);
+check('the heavy area averages 60.00, weighted by scored items',
+    abs((float) $r['areas'][0]['mastery'] - 60.00) < 0.005);
+check('the light area averages 50.00',
+    abs((float) $r['areas'][1]['mastery'] - 50.00) < 0.005);
+check('readiness is 56.00, not the 55.00 a plain average of the two would give',
+    abs((float) $r['readiness'] - 56.00) < 0.005);
+check('coverage is the full paper', abs($r['coverage'] - 100.0) < 0.005);
+check('the band comes from the same thresholds as mastery', $r['band'] === 'weak');
+check('the orphan topic is reported', $r['unmapped'] === 1);
+
+section('Weighted by scored items, which is what makes it defensible');
+
+/*  Replace the heavy area's topics with ONE confident topic and one barely
+    attempted, to show the weighting bites:
+      Heavy: 90 over 30 items, 30 over 2 items
+        (90*30 + 30*2) / 32 = (2700 + 60) / 32 = 2760/32 = 86.25
+    A plain mean of the two topics would be 60.00, which is a very different
+    claim about the same learner.                                           */
+$pdo->exec("UPDATE topic_progress SET mastery_score = 90.0, scored_items = 30 WHERE topic_progress_id = 301");
+$pdo->exec("UPDATE topic_progress SET mastery_score = 30.0, scored_items = 2  WHERE topic_progress_id = 302");
+$pdo->exec("DELETE FROM topic_subject_area WHERE topic_progress_id = 303");
+
+$r2 = readiness_for(3);
+check('a heavily answered topic outweighs a barely answered one',
+    abs((float) $r2['areas'][0]['mastery'] - 86.25) < 0.005);
+check('and a plain average would have said 60.00 instead',
+    abs((float) $r2['areas'][0]['mastery'] - 60.00) > 1.0);
+
+section('An area with too little data is excluded, never counted as zero');
+
+/*  Light area down to 3 scored items, below MASTERY_MIN_ITEMS of 5.
+    Heavy keeps 86.25 over 32 items.
+    Readiness must now be 86.25 exactly, from the heavy area alone,
+    and coverage 60% of the paper.                                          */
+$pdo->exec("UPDATE topic_progress SET scored_items = 3 WHERE topic_progress_id = 304");
+
+$r3 = readiness_for(3);
+check('the thin area reports no mastery at all', $r3['areas'][1]['mastery'] === null);
+check('and is banded "No data"', $r3['areas'][1]['band'] === 'none');
+check('readiness comes from the area that has data',
+    abs((float) $r3['readiness'] - 86.25) < 0.005);
+check('counting the thin area as zero would have given 51.75 instead',
+    abs((float) $r3['readiness'] - 51.75) > 1.0);
+check('coverage says the score speaks for 60 per cent of the paper',
+    abs($r3['coverage'] - 60.0) < 0.005);
+
+check('a learner with no scored answers anywhere gets no readiness, not a zero',
+    (function () use ($pdo) {
+        $pdo->exec("UPDATE topic_progress SET scored_items = 0 WHERE user_id = 3");
+        $r = readiness_for(3);
+        return $r['ok'] === true && $r['readiness'] === null && $r['band'] === 'none'
+            && abs($r['coverage']) < 0.005;
+    })());
+
+check('a learner with no examination is told so rather than shown a zero',
+    readiness_for(2)['ok'] === false);
+
+section('What to study next is the weakest HEAVY area');
+
+$pdo->exec("UPDATE topic_progress SET mastery_score = 80.0, scored_items = 10 WHERE topic_progress_id = 301");
+$pdo->exec("UPDATE topic_progress SET mastery_score = 80.0, scored_items = 10 WHERE topic_progress_id = 302");
+$pdo->exec("UPDATE topic_progress SET mastery_score = 70.0, scored_items = 10 WHERE topic_progress_id = 304");
+
+/*  Heavy  80.00 at weight 60 -> (100-80) * 0.60 = 12.0
+    Light  70.00 at weight 40 -> (100-70) * 0.40 = 12.0  ... a deliberate tie,
+    broken by the earlier area, so the answer is reproducible.              */
+$next = readiness_next_area(readiness_for(3));
+check('a tie is broken the same way every time', $next['name'] === 'Heavy');
+
+$pdo->exec("UPDATE topic_progress SET mastery_score = 60.0 WHERE topic_progress_id = 304");
+/*  Heavy 80.00 -> 12.0 ;  Light 60.00 -> (100-60)*0.40 = 16.0  */
+check('a weaker light area can still win when the gap is big enough',
+    readiness_next_area(readiness_for(3))['name'] === 'Light');
+
+check('an area with NO data beats every area that has some', (function () use ($pdo) {
+    $pdo->exec("UPDATE topic_progress SET scored_items = 0 WHERE topic_progress_id = 304");
+    $next = readiness_next_area(readiness_for(3));
+    $pdo->exec("UPDATE topic_progress SET scored_items = 10 WHERE topic_progress_id = 304");
+    return $next !== null && $next['name'] === 'Light' && $next['has_data'] === false;
+})());
+
+check('weighting is never load-bearing: missing tables fall back, not crash',
+    (function () use ($pdo) {
+        /* Code deployed ahead of its migration is the real case. The exam
+           tables are gone, track_active() throws, and a mock examination must
+           still build the paper it always used to rather than dying. */
+        $pdo->exec('ALTER TABLE user_exam_track RENAME TO user_exam_track_hidden');
+        $result = track_exam_allocation(3, [['topic_progress_id' => 301]], 50);
+        $pdo->exec('ALTER TABLE user_exam_track_hidden RENAME TO user_exam_track');
+        return $result === null;
+    })());
+check('and the tables really did come back', track_active(3) !== null);
+
+check('readiness never reaches for a provider either', (function () {
+    $src = (string) file_get_contents(__DIR__ . '/../includes/tracks.php');
+    foreach (['ai_provider(', 'chat_ask(', 'questions_generate(', '->complete('] as $call) {
+        if (str_contains($src, $call)) { return false; }
+    }
+    return true;
+})());
+
 /* ------------------------------------------------------------ the notice */
 
 section('The placeholder weights are declared, not hidden');

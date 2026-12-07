@@ -804,3 +804,393 @@ function topic_map_overview(int $userId, int $trackId): array
 
     return ['areas' => array_values($byArea), 'unassigned' => $unassigned];
 }
+
+/* =========================================================================
+   WEIGHTING AND READINESS
+
+   Both are arithmetic, and both must stay arithmetic. The mastery model is
+   defensible to a panel because anyone can reproduce it on paper; a readiness
+   score produced by a model call would throw that away for no gain.
+   ========================================================================= */
+
+/**
+ * Split a whole number across weights, losing nothing.
+ *
+ * Largest remainder: give everyone their floor, then hand the leftovers to
+ * whoever was rounded down hardest. Plain rounding would lose or invent
+ * questions, and a 50-question examination that produces 49 is a defect
+ * somebody will notice on the day.
+ *
+ * Ties go to the earlier key, so the same inputs always give the same answer.
+ *
+ * @param array<array-key, float> $weights
+ * @return array<array-key, int> same keys, summing to exactly $total
+ */
+function track_allocate(int $total, array $weights): array
+{
+    $sum = 0.0;
+    foreach ($weights as $w) {
+        $sum += max(0.0, (float) $w);
+    }
+    $out = [];
+    foreach ($weights as $key => $_) {
+        $out[$key] = 0;
+    }
+    if ($total <= 0 || $sum <= 0.0) {
+        return $out;
+    }
+
+    $remainders = [];
+    $given      = 0;
+    foreach ($weights as $key => $w) {
+        $exact      = ($total * max(0.0, (float) $w)) / $sum;
+        $floor      = (int) floor($exact);
+        $out[$key]  = $floor;
+        $given     += $floor;
+        $remainders[$key] = $exact - $floor;
+    }
+
+    /* arsort keeps the original order among equal remainders in PHP 8, which
+       is what makes this reproducible rather than merely correct. */
+    arsort($remainders);
+    foreach (array_keys($remainders) as $key) {
+        if ($given >= $total) {
+            break;
+        }
+        $out[$key]++;
+        $given++;
+    }
+    return $out;
+}
+
+/**
+ * Which subject area each of these topics belongs to, for one track.
+ *
+ * @param list<array<string,mixed>> $topics rows carrying topic_progress_id
+ * @return array<int,int> topic_progress_id => subject_area_id
+ */
+function track_topic_areas(int $userId, int $trackId, array $topics): array
+{
+    $ids = [];
+    foreach ($topics as $topic) {
+        $ids[] = (int) $topic['topic_progress_id'];
+    }
+    if ($ids === []) {
+        return [];
+    }
+    $in = implode(',', array_fill(0, count($ids), '?'));
+
+    /* Joined back through topic_progress on user_id AND through exam_track on
+       the chosen track, so a mapping made against a different examination, or
+       belonging to somebody else, cannot leak in. */
+    $stmt = db()->prepare(
+        "SELECT m.topic_progress_id, m.subject_area_id
+           FROM topic_subject_area m
+           JOIN topic_progress tp ON tp.topic_progress_id = m.topic_progress_id
+           JOIN exam_subject_area a ON a.subject_area_id = m.subject_area_id
+          WHERE tp.user_id = ? AND a.exam_track_id = ?
+            AND m.topic_progress_id IN ($in)"
+    );
+    $stmt->execute(array_merge([$userId, $trackId], $ids));
+
+    $out = [];
+    foreach ($stmt->fetchAll() as $row) {
+        $out[(int) $row['topic_progress_id']] = (int) $row['subject_area_id'];
+    }
+    return $out;
+}
+
+/**
+ * How many questions each topic owes a weighted examination.
+ *
+ * Two allocations, not one. The examination's total is split across SUBJECT
+ * AREAS by their weights, and each area's share is then split evenly across
+ * the topics sitting under it. Splitting straight across topics would let an
+ * area with six topics quietly outweigh one with two, which is the opposite
+ * of what a Table of Specifications says.
+ *
+ * An area with no topics of the learner's is dropped and its weight shared
+ * among the areas that do have some. Otherwise a learner who has only
+ * uploaded material on two of four areas would get an examination half the
+ * length they asked for.
+ *
+ * Returns null when there is nothing to weight by, and the caller then keeps
+ * its existing even split. Null is not a failure: it is a learner who has not
+ * chosen an examination yet, and they must not be worse off for it.
+ *
+ * @param list<array<string,mixed>> $topics from assess_topics()
+ * @return array{shares:array<int,int>, areas:list<array<string,mixed>>,
+ *               unmapped:int, track:array<string,mixed>}|null
+ */
+function track_exam_allocation(int $userId, array $topics, int $total): ?array
+{
+    /* Any database trouble at all falls back to the even split rather than
+       taking the examination down with it.
+     *
+     * The case that proved this necessary: code deployed ahead of its
+     * migration. The exam tables are missing, track_active() throws, and
+     * every mock examination dies with a PDOException instead of quietly
+     * building the paper it always used to. A test fixture without the
+     * tables hit it first, which is the same fault wearing a smaller hat.
+     *
+     * Weighting is an enhancement. It must never be load-bearing. */
+    try {
+        return track_exam_allocation_inner($userId, $topics, $total);
+    } catch (Throwable $e) {
+        error_log('EduFlex exam weighting unavailable, using an even split: '
+            . $e->getMessage());
+        return null;
+    }
+}
+
+/** @see track_exam_allocation() */
+function track_exam_allocation_inner(int $userId, array $topics, int $total): ?array
+{
+    if ($topics === [] || $total <= 0) {
+        return null;
+    }
+    $active = track_active($userId);
+    if ($active === null) {
+        return null;
+    }
+    $trackId = (int) $active['exam_track_id'];
+    $areas   = track_areas($trackId);
+    if ($areas === []) {
+        return null;
+    }
+
+    $topicArea = track_topic_areas($userId, $trackId, $topics);
+    if ($topicArea === []) {
+        return null;   // nothing mapped yet: an even split is still honest
+    }
+
+    /* Group the topics under their areas, keeping the caller's order, which
+       is weakest mastery first. */
+    $byArea   = [];
+    $unmapped = 0;
+    foreach ($topics as $topic) {
+        $tid = (int) $topic['topic_progress_id'];
+        if (!isset($topicArea[$tid])) {
+            $unmapped++;
+            continue;
+        }
+        $byArea[$topicArea[$tid]][] = $tid;
+    }
+    if ($byArea === []) {
+        return null;
+    }
+
+    $weights = [];
+    foreach ($areas as $area) {
+        $aid = (int) $area['subject_area_id'];
+        if (isset($byArea[$aid])) {
+            $weights[$aid] = (float) $area['weight_percent'];
+        }
+    }
+    $perArea = track_allocate($total, $weights);
+
+    $shares  = [];
+    $summary = [];
+    foreach ($areas as $area) {
+        $aid = (int) $area['subject_area_id'];
+        if (!isset($byArea[$aid])) {
+            continue;
+        }
+        $topicIds = $byArea[$aid];
+        $even     = array_fill_keys($topicIds, 1.0);
+        $within   = track_allocate($perArea[$aid], $even);
+        foreach ($within as $tid => $n) {
+            $shares[$tid] = $n;
+        }
+        $summary[] = [
+            'subject_area_id' => $aid,
+            'name'            => (string) $area['name'],
+            'weight_percent'  => (float) $area['weight_percent'],
+            'questions'       => $perArea[$aid],
+            'topics'          => count($topicIds),
+        ];
+    }
+
+    /* Topics with no area get nothing in a weighted examination. The screen
+       says how many, and links to the mapping, rather than dropping them in
+       silence. */
+    foreach ($topics as $topic) {
+        $tid = (int) $topic['topic_progress_id'];
+        if (!isset($shares[$tid])) {
+            $shares[$tid] = 0;
+        }
+    }
+
+    return ['shares' => $shares, 'areas' => $summary,
+            'unmapped' => $unmapped, 'track' => $active];
+}
+
+/* -------------------------------------------------------------------------
+   Exam readiness
+   ------------------------------------------------------------------------- */
+
+/**
+ * How ready this learner is for their examination.
+ *
+ *   areaMastery = SUM(mastery_i * scored_i) / SUM(scored_i)
+ *   readiness   = SUM(weight_a * areaMastery_a) / SUM(weight_a)
+ *
+ * over the areas that HAVE data, and nothing else.
+ *
+ * Two decisions worth defending, both of which a panel may ask about:
+ *
+ * WEIGHTED BY SCORED ITEMS, not a plain average of topic mastery. A topic
+ * answered twenty times says more about an area than one answered five
+ * times. It also happens to neutralise the duplicate-topic problem recorded
+ * at the top of SCHEMA-NOTES.md: the same topic found in two uploads is two
+ * rows, and a weighted mean handles that correctly where a plain mean would
+ * count it twice.
+ *
+ * AREAS UNDER THE FLOOR ARE EXCLUDED, not counted as zero. Counting them as
+ * zero would say a learner who has not started an area is BAD at it, which
+ * is a different claim and a false one. They are reported as "No data" and
+ * the coverage figure says how much of the examination the score actually
+ * speaks for. A readiness of 72 covering 40 percent of the paper is a very
+ * different thing from 72 covering all of it, and the screen says which.
+ *
+ * @return array{ok:bool, error:?string, readiness:?float, band:string,
+ *               coverage:float, areas:list<array<string,mixed>>,
+ *               track:?array<string,mixed>, unmapped:int}
+ */
+function readiness_for(int $userId, ?int $trackId = null): array
+{
+    $empty = static fn(string $m): array => [
+        'ok' => false, 'error' => $m, 'readiness' => null, 'band' => 'none',
+        'coverage' => 0.0, 'areas' => [], 'track' => null, 'unmapped' => 0,
+    ];
+
+    $active = $trackId === null
+        ? track_active($userId)
+        : (track_get($trackId, $userId) === null ? null : track_active($userId));
+    if ($active === null) {
+        return $empty('Choose an examination first.');
+    }
+    $trackId = (int) $active['exam_track_id'];
+    $areas   = track_areas($trackId);
+    if ($areas === []) {
+        return $empty('That examination has no subject areas yet.');
+    }
+
+    $stmt = db()->prepare(
+        'SELECT m.subject_area_id, tp.topic_progress_id, tp.topic_name,
+                tp.mastery_score, tp.scored_items
+           FROM topic_progress tp
+           JOIN topic_subject_area m ON m.topic_progress_id = tp.topic_progress_id
+           JOIN exam_subject_area a ON a.subject_area_id = m.subject_area_id
+          WHERE tp.user_id = ? AND a.exam_track_id = ?'
+    );
+    $stmt->execute([$userId, $trackId]);
+
+    $rows = [];
+    foreach ($stmt->fetchAll() as $row) {
+        $rows[(int) $row['subject_area_id']][] = $row;
+    }
+
+    $out            = [];
+    $weightedSum    = 0.0;
+    $weightWithData = 0.0;
+    $weightTotal    = 0.0;
+
+    foreach ($areas as $area) {
+        $aid    = (int) $area['subject_area_id'];
+        $weight = (float) $area['weight_percent'];
+        $weightTotal += $weight;
+
+        $topics  = $rows[$aid] ?? [];
+        $scored  = 0;
+        $product = 0.0;
+        foreach ($topics as $topic) {
+            $items    = (int) $topic['scored_items'];
+            $scored  += $items;
+            $product += ((float) $topic['mastery_score']) * $items;
+        }
+
+        $hasData = $scored >= MASTERY_MIN_ITEMS;
+        $mastery = $hasData && $scored > 0 ? round($product / $scored, 2) : null;
+
+        if ($hasData) {
+            $weightedSum    += $weight * (float) $mastery;
+            $weightWithData += $weight;
+        }
+
+        $out[] = [
+            'subject_area_id' => $aid,
+            'name'            => (string) $area['name'],
+            'weight_percent'  => $weight,
+            'topics'          => count($topics),
+            'scored_items'    => $scored,
+            'mastery'         => $mastery,
+            'band'            => mastery_band($mastery, $scored),
+            'has_data'        => $hasData,
+        ];
+    }
+
+    $readiness = $weightWithData > 0.0
+        ? round($weightedSum / $weightWithData, 2)
+        : null;
+
+    /* How much of the paper this score actually speaks for. */
+    $coverage = $weightTotal > 0.0
+        ? round(($weightWithData / $weightTotal) * 100, 2)
+        : 0.0;
+
+    /* Topics of this learner's that belong to no area of this examination.
+       They contribute to nothing here, which is worth saying out loud. */
+    $un = db()->prepare(
+        'SELECT COUNT(*)
+           FROM topic_progress tp
+      LEFT JOIN topic_subject_area m ON m.topic_progress_id = tp.topic_progress_id
+      LEFT JOIN exam_subject_area a ON a.subject_area_id = m.subject_area_id
+                                   AND a.exam_track_id = ?
+          WHERE tp.user_id = ? AND a.subject_area_id IS NULL'
+    );
+    $un->execute([$trackId, $userId]);
+
+    return [
+        'ok'        => true,
+        'error'     => null,
+        'readiness' => $readiness,
+        'band'      => mastery_band($readiness, $readiness === null ? 0 : MASTERY_MIN_ITEMS),
+        'coverage'  => $coverage,
+        'areas'     => $out,
+        'track'     => $active,
+        'unmapped'  => (int) $un->fetchColumn(),
+    ];
+}
+
+/**
+ * Which subject area to study next: the weakest, with heavy areas first.
+ *
+ * Priority is (100 - mastery) * weight, so a 60 in an area worth a quarter of
+ * the paper beats a 55 in one worth a twentieth. An area with no data is the
+ * strongest candidate of all, because a learner cannot be ready for a part of
+ * the examination they have never touched.
+ *
+ * @return array<string,mixed>|null
+ */
+function readiness_next_area(array $readiness): ?array
+{
+    if (!$readiness['ok'] || $readiness['areas'] === []) {
+        return null;
+    }
+    $best  = null;
+    $score = -1.0;
+    foreach ($readiness['areas'] as $area) {
+        /* No data first, and among those the heaviest. The +100 keeps every
+           untouched area above every touched one without a second pass. */
+        $priority = $area['has_data']
+            ? (100.0 - (float) $area['mastery']) * ((float) $area['weight_percent'] / 100.0)
+            : 100.0 + (float) $area['weight_percent'];
+
+        if ($priority > $score) {
+            $score = $priority;
+            $best  = $area;
+        }
+    }
+    return $best;
+}
