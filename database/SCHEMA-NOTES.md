@@ -440,3 +440,60 @@ the moment `expires_at` passes, because `subscription_for()` computes it; and
 at the learner's next sign-in `subscription_sign_in_upkeep()` marks the row
 `expired` and notifies them once. A plan ending within three days gets one
 reminder at sign-in, deduplicated by its end date.
+
+## 17. `exam_track`, `exam_subject_area`, `user_exam_track`, `topic_subject_area` — ADDED
+
+Revision sheet item 1, suggested by FEROLINO at the oral defense:
+
+> Possible change to guide the user for licensing exam, CSC exams, Insurance
+> commission, certification exam, UPCAT, Board Exam Reviewer, etc.
+
+A **track** is one such examination. Its **subject areas** are what a readiness
+score is weighted by and what a mock examination draws items in proportion to.
+Before this, topics were flat: the exam picked up to ten of them and gave each
+ten questions, with nothing to say that Numerical Ability is a quarter of the
+CSC Professional paper and a grammar topic is not.
+
+`category` maps one to one onto the sheet, so the revision can be checked
+against it line by line:
+
+| Sheet wording | `category` | Seeded tracks |
+|---|---|---|
+| licensing exam | `licensure` | Licensure Examination (generic) |
+| CSC exams | `civil_service` | Professional, Sub-Professional |
+| Insurance commission | `insurance` | Traditional Life Agent |
+| certification exam | `certification` | Professional Certification (generic) |
+| UPCAT | `college_entrance` | UPCAT |
+| Board Exam Reviewer | `prc_board` | Board Examination Review, LET |
+| "etc." | `custom` | none; a learner creates their own |
+
+**EVERY SEEDED WEIGHT IS A PLACEHOLDER, SPLIT EVENLY, CARRYING `to_verify = 1`.**
+
+The subject area NAMES are the published components of each examination. The
+WEIGHTS are not known: EduFlex does not hold the Table of Specifications for
+any of these, and the team did not have one to hand when this was built. A
+weight invented by a developer and displayed as a fact is what a panelist who
+sits on that board will catch first.
+
+The flag stays set, and the screens say the figures are unconfirmed, until
+somebody checks each one against the governing body's own published table
+(PRC, CSC, the Insurance Commission, UP, the certifying body). **Do not clear
+it by guessing.** Confirming two or three exams properly is worth more than
+eight that look authoritative and are not.
+
+**`created_by_user_id` is what keeps rule 4 true here.** NULL means a seeded
+track: shared, read only, visible to everyone. A value means one learner's
+Custom track, which no other learner can see or edit. That column is also the
+answer to the sheet's "etc.": an examination nobody has coded is still usable.
+
+**`slug` is NULL for a Custom track**, so one UNIQUE index serves both the
+seeded rows, which must never duplicate on a re-run, and the learner rows,
+which have no stable name. MySQL permits many NULLs inside a UNIQUE index.
+
+**`topic_progress_id` is the PRIMARY KEY of `topic_subject_area`**, not half of
+a composite. One topic belongs to one subject area, so correcting a mapping is
+a replace rather than a delete and an insert, and learner scoping is inherited
+through `topic_progress`, which is already keyed on `user_id`.
+
+Seeded through the `'sql' => [create, seed]` list form that the plan entries in
+`tools/migrate.php` already use, rather than adding a second mechanism.

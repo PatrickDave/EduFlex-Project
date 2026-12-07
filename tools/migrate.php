@@ -276,6 +276,157 @@ $migrations = [
               REFERENCES institution (institution_id) ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4',
     ],
+
+    /* ------------------------------------------------------------------
+       2026-12-07 Revision sheet item 1 (FEROLINO): guide the learner
+       for licensing exams, CSC, Insurance Commission, certifications,
+       UPCAT and board reviews. Generated from the DDL in
+       01_schema.sql, not retyped.
+       ------------------------------------------------------------------ */
+    [
+        'name'  => 'exam_track table (licensing and qualifying exams, seeded)',
+        'since' => '2026-12-07',
+        'check' => static fn(PDO $pdo): bool => migrate_table_exists($pdo, 'exam_track'),
+        'sql'   => [
+            'CREATE TABLE exam_track (
+  exam_track_id      INT(11)       NOT NULL AUTO_INCREMENT,
+  slug               VARCHAR(80)       NULL,
+  name               VARCHAR(160)  NOT NULL,
+  category           VARCHAR(40)   NOT NULL,
+  governing_body     VARCHAR(160)  NOT NULL DEFAULT \'\',
+  description        TEXT              NULL,
+  item_format        VARCHAR(40)   NOT NULL DEFAULT \'multiple_choice_4\',
+  time_limit_minutes INT(11)           NULL,
+  passing_score      DECIMAL(5,2)      NULL,
+  to_verify          TINYINT(1)    NOT NULL DEFAULT 1,
+  created_by_user_id INT(11)           NULL,
+  created_at         DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (exam_track_id),
+  UNIQUE KEY uq_exam_track_slug (slug),
+  KEY idx_exam_track_category (category),
+  KEY idx_exam_track_owner (created_by_user_id),
+  CONSTRAINT fk_exam_track_owner FOREIGN KEY (created_by_user_id)
+    REFERENCES user (user_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4',
+            'INSERT IGNORE INTO exam_track
+  (slug, name, category, governing_body, description, item_format, to_verify) VALUES
+  (\'lic-generic\', \'Licensure Examination\', \'licensure\',
+   \'Professional Regulatory Board or licensing authority\',
+   \'A general licensure track. Rename the subject areas to match your own licence examination.\',
+   \'multiple_choice_4\', 1),
+  (\'csc-professional\', \'Civil Service Exam (Professional)\', \'civil_service\',
+   \'Civil Service Commission\',
+   \'Career Service Professional eligibility examination.\', \'multiple_choice_4\', 1),
+  (\'csc-subprofessional\', \'Civil Service Exam (Sub-Professional)\', \'civil_service\',
+   \'Civil Service Commission\',
+   \'Career Service Sub-Professional eligibility examination.\', \'multiple_choice_4\', 1),
+  (\'ic-traditional-life\', \'Insurance Commission: Traditional Life Agent\', \'insurance\',
+   \'Insurance Commission\',
+   \'Licensing examination for traditional life insurance agents.\', \'multiple_choice_4\', 1),
+  (\'cert-generic\', \'Professional Certification\', \'certification\',
+   \'Certifying body\',
+   \'A general certification track. Rename the subject areas to match your own certification.\',
+   \'multiple_choice_4\', 1),
+  (\'upcat\', \'UPCAT\', \'college_entrance\',
+   \'University of the Philippines\',
+   \'University of the Philippines College Admission Test.\', \'multiple_choice_4\', 1),
+  (\'prc-board-review\', \'Board Examination Review\', \'prc_board\',
+   \'Professional Regulation Commission\',
+   \'A general board review track. Rename the subject areas to match your own board examination.\',
+   \'multiple_choice_4\', 1),
+  (\'prc-let\', \'Licensure Examination for Teachers\', \'prc_board\',
+   \'Professional Regulation Commission\',
+   \'Board examination for teachers.\', \'multiple_choice_4\', 1)',
+        ],
+    ],
+    [
+        'name'  => 'exam_subject_area table (subject areas, seeded with placeholder weights)',
+        'since' => '2026-12-07',
+        'check' => static fn(PDO $pdo): bool => migrate_table_exists($pdo, 'exam_subject_area'),
+        'sql'   => [
+            'CREATE TABLE exam_subject_area (
+  subject_area_id INT(11)      NOT NULL AUTO_INCREMENT,
+  exam_track_id   INT(11)      NOT NULL,
+  name            VARCHAR(160) NOT NULL,
+  weight_percent  DECIMAL(5,2) NOT NULL DEFAULT 0.00,
+  to_verify       TINYINT(1)   NOT NULL DEFAULT 1,
+  sort_order      INT(11)      NOT NULL DEFAULT 0,
+  PRIMARY KEY (subject_area_id),
+  UNIQUE KEY uq_area_per_track (exam_track_id, name),
+  CONSTRAINT fk_area_track FOREIGN KEY (exam_track_id)
+    REFERENCES exam_track (exam_track_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4',
+            'INSERT IGNORE INTO exam_subject_area (exam_track_id, name, weight_percent, to_verify, sort_order)
+SELECT t.exam_track_id, v.name, v.weight_percent, 1, v.sort_order
+FROM exam_track t JOIN (
+  SELECT \'lic-generic\' AS slug, \'General Knowledge\' AS name, 33.34 AS weight_percent, 1 AS sort_order UNION ALL
+  SELECT \'lic-generic\', \'Professional Practice\',                33.33, 2 UNION ALL
+  SELECT \'lic-generic\', \'Law and Ethics\',                       33.33, 3 UNION ALL
+  SELECT \'csc-professional\', \'Verbal Ability\',                  25.00, 1 UNION ALL
+  SELECT \'csc-professional\', \'Analytical Ability\',              25.00, 2 UNION ALL
+  SELECT \'csc-professional\', \'Numerical Ability\',               25.00, 3 UNION ALL
+  SELECT \'csc-professional\', \'General Information\',             25.00, 4 UNION ALL
+  SELECT \'csc-subprofessional\', \'Verbal Ability\',               25.00, 1 UNION ALL
+  SELECT \'csc-subprofessional\', \'Numerical Ability\',            25.00, 2 UNION ALL
+  SELECT \'csc-subprofessional\', \'Clerical Ability\',             25.00, 3 UNION ALL
+  SELECT \'csc-subprofessional\', \'General Information\',          25.00, 4 UNION ALL
+  SELECT \'ic-traditional-life\', \'Insurance Principles and Practice\', 25.00, 1 UNION ALL
+  SELECT \'ic-traditional-life\', \'Life Insurance Products\',           25.00, 2 UNION ALL
+  SELECT \'ic-traditional-life\', \'Insurance Code and Regulation\',     25.00, 3 UNION ALL
+  SELECT \'ic-traditional-life\', \'Ethics and Professional Conduct\',   25.00, 4 UNION ALL
+  SELECT \'cert-generic\', \'Domain Knowledge\',                    33.34, 1 UNION ALL
+  SELECT \'cert-generic\', \'Applied Practice\',                    33.33, 2 UNION ALL
+  SELECT \'cert-generic\', \'Standards and Ethics\',                33.33, 3 UNION ALL
+  SELECT \'upcat\', \'Language Proficiency\',                       25.00, 1 UNION ALL
+  SELECT \'upcat\', \'Reading Comprehension\',                      25.00, 2 UNION ALL
+  SELECT \'upcat\', \'Mathematics\',                                25.00, 3 UNION ALL
+  SELECT \'upcat\', \'Science\',                                    25.00, 4 UNION ALL
+  SELECT \'prc-board-review\', \'Core Subjects\',                   33.34, 1 UNION ALL
+  SELECT \'prc-board-review\', \'Major Subjects\',                  33.33, 2 UNION ALL
+  SELECT \'prc-board-review\', \'Professional Practice and Ethics\', 33.33, 3 UNION ALL
+  SELECT \'prc-let\', \'General Education\',                        33.34, 1 UNION ALL
+  SELECT \'prc-let\', \'Professional Education\',                   33.33, 2 UNION ALL
+  SELECT \'prc-let\', \'Area of Specialization\',                   33.33, 3
+) v ON v.slug = t.slug',
+        ],
+    ],
+    [
+        'name'  => 'user_exam_track table (the exams a learner is preparing for)',
+        'since' => '2026-12-07',
+        'check' => static fn(PDO $pdo): bool => migrate_table_exists($pdo, 'user_exam_track'),
+        'sql'   => 'CREATE TABLE user_exam_track (
+  user_exam_track_id INT(11)    NOT NULL AUTO_INCREMENT,
+  user_id            INT(11)    NOT NULL,
+  exam_track_id      INT(11)    NOT NULL,
+  target_exam_date   DATE           NULL,
+  is_active          TINYINT(1) NOT NULL DEFAULT 0,
+  created_at         DATETIME   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_exam_track_id),
+  UNIQUE KEY uq_user_track (user_id, exam_track_id),
+  KEY idx_user_track_active (user_id, is_active),
+  CONSTRAINT fk_user_track_user FOREIGN KEY (user_id)
+    REFERENCES user (user_id) ON DELETE CASCADE,
+  CONSTRAINT fk_user_track_track FOREIGN KEY (exam_track_id)
+    REFERENCES exam_track (exam_track_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4',
+    ],
+    [
+        'name'  => 'topic_subject_area table (topic to subject area mapping)',
+        'since' => '2026-12-07',
+        'check' => static fn(PDO $pdo): bool => migrate_table_exists($pdo, 'topic_subject_area'),
+        'sql'   => 'CREATE TABLE topic_subject_area (
+  topic_progress_id INT(11)     NOT NULL,
+  subject_area_id   INT(11)     NOT NULL,
+  mapped_by         VARCHAR(10) NOT NULL DEFAULT \'auto\',
+  mapped_at         DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (topic_progress_id),
+  KEY idx_map_area (subject_area_id),
+  CONSTRAINT fk_map_topic FOREIGN KEY (topic_progress_id)
+    REFERENCES topic_progress (topic_progress_id) ON DELETE CASCADE,
+  CONSTRAINT fk_map_area FOREIGN KEY (subject_area_id)
+    REFERENCES exam_subject_area (subject_area_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4',
+    ],
 ];
 
 /* -------------------------------------------------------------------------
