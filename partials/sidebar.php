@@ -26,6 +26,9 @@ $active = $active ?? '';
 $nav = [
     ['key' => 'dashboard', 'label' => 'Dashboard',             'href' => 'dashboard.php'],
     ['key' => 'companion', 'label' => 'AI Learning Companion', 'href' => 'companion.php'],
+    // Revision sheet item 1 (FEROLINO). Above Practice on purpose: choosing
+    // the examination is what gives practice its shape.
+    ['key' => 'exam_track', 'label' => 'My Examination',       'href' => 'exam_track.php'],
     ['key' => 'practice',  'label' => 'Practice',              'href' => 'practice.php'],
     ['key' => 'growth',    'label' => 'Growth Insights',       'href' => 'growth.php'],
     ['key' => 'scores',    'label' => 'Monitor Scores',        'href' => 'scores.php'],
@@ -153,6 +156,11 @@ function ef_nav_icon(string $key): string
         // Three stacked tiers: the plans, Free to Institutional.
         'admin_plans' => '<path d="M8 2.2 13.8 5 8 7.8 2.2 5Z"/>'
                        . '<path d="m2.2 8 5.8 2.8L13.8 8"/><path d="m2.2 11 5.8 2.8 5.8-2.8"/>',
+
+        // A certificate with a ribbon: the examination being prepared for.
+        'exam_track' => '<rect x="2.6" y="2.2" width="10.8" height="7.6" rx="1.2"/>'
+                      . '<path d="M5 5h4.4M5 7h2.8"/>'
+                      . '<path d="M6 9.8 5.2 13.8 8 12.4l2.8 1.4L10 9.8"/>',
 
         // A person: back to what a participant sees.
         'learner'   => '<circle cx="8" cy="5.4" r="2.6"/>'

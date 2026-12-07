@@ -4735,3 +4735,102 @@ body.ef-entering .ef-greet-name {
   .ef-demo-admin { flex-direction: column; align-items: flex-start; }
   .ef-price-figure { font-size: 30px; }
 }
+
+/* --------------------------------------------------------------------------
+   27. MY EXAMINATION  (added 7 December 2026)
+
+   Revision sheet item 1, FEROLINO: guide the learner for licensing exams,
+   CSC, Insurance Commission, certifications, UPCAT and board reviews.
+
+   Layout only. No transition on a button here, which is what keeps section 17
+   the last word on button motion even though later sections sit below it.
+   -------------------------------------------------------------------------- */
+
+.ef-track-active-head {
+  display: flex; gap: var(--ef-s-6); align-items: flex-start;
+  justify-content: space-between; flex-wrap: wrap;
+}
+.ef-track-active-head h3 { margin: 6px 0 2px; }
+
+/* The countdown. Three bands, so "tomorrow" cannot look like "in a year". */
+.ef-countdown {
+  display: flex; flex-direction: column; align-items: center;
+  min-width: 132px; padding: 12px 16px;
+  border-radius: var(--ef-r-lg); border: 1px solid var(--ef-border);
+  background: var(--ef-surface-sky); text-align: center;
+}
+.ef-countdown-num  { font-size: 34px; font-weight: 700; line-height: 1.05; color: var(--ef-primary); }
+.ef-countdown-unit { font-size: 12px; color: var(--ef-text-2); }
+.ef-countdown-word { font-size: 19px; font-weight: 650; color: var(--ef-primary); }
+.ef-countdown-date { font-size: 11.5px; color: var(--ef-text-muted); margin-top: 4px; }
+
+.ef-countdown-near  { border-color: var(--ef-developing); background: var(--ef-developing-bg); }
+.ef-countdown-near .ef-countdown-num,
+.ef-countdown-near .ef-countdown-word { color: var(--ef-developing); }
+
+.ef-countdown-today { border-color: var(--ef-weak); background: var(--ef-weak-bg); }
+.ef-countdown-today .ef-countdown-word { color: var(--ef-weak); }
+
+.ef-countdown-past,
+.ef-countdown-none  { border-style: dashed; background: transparent; }
+.ef-countdown-past .ef-countdown-word,
+.ef-countdown-none .ef-countdown-word { color: var(--ef-text-muted); font-size: 15px; }
+
+.ef-track-areas { margin-top: var(--ef-s-4); }
+.ef-track-areas .ef-num { text-align: right; white-space: nowrap; }
+
+.ef-track-cat {
+  margin: var(--ef-s-6) 0 var(--ef-s-3); font-size: 12px; font-weight: 650;
+  letter-spacing: .05em; text-transform: uppercase; color: var(--ef-text-muted);
+}
+.ef-track-cat:first-of-type { margin-top: var(--ef-s-3); }
+
+/* auto-fill, not auto-fit: with one track in a category, auto-fit stretches
+   that single card the full width of the page and it reads as a banner. */
+.ef-track-grid {
+  display: grid; gap: var(--ef-s-3);
+  grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+}
+.ef-track-card {
+  display: flex; flex-direction: column; gap: 4px;
+  padding: var(--ef-s-4); border: 1px solid var(--ef-border);
+  border-radius: var(--ef-r-md); background: var(--ef-surface);
+}
+.ef-track-card h5 { margin: 0; font-size: 14.5px; }
+.ef-track-card .ef-second { margin: 0; font-size: 12px; }
+.ef-track-card .ef-btn { margin-top: auto; }
+.ef-track-card .ef-input-sm { margin-bottom: 6px; }
+
+.ef-inline-form { display: flex; gap: 6px; align-items: center; margin: 0; }
+.ef-input-sm { padding: 5px 8px; font-size: 12.5px; max-width: 160px; }
+.ef-label-sm { font-size: 11.5px; margin-top: 6px; }
+
+.ef-row-actions { white-space: nowrap; }
+.ef-row-actions form + form { margin-left: 6px; }
+
+.is-active-row { background: var(--ef-surface-sky); }
+
+.ef-chip-ok {
+  background: var(--ef-mastered-bg); color: var(--ef-mastered);
+  border-color: var(--ef-mastered);
+}
+
+/* A note, not a warning: true and worth reading, but nothing is wrong. */
+.ef-alert-note {
+  background: var(--ef-surface-sky); border: 1px solid var(--ef-border);
+  color: var(--ef-text-2);
+}
+.ef-note-warn {
+  margin-top: var(--ef-s-4); padding: 10px 12px;
+  border-left: 3px solid var(--ef-developing);
+  background: var(--ef-developing-bg); color: var(--ef-text-2);
+  font-size: 12.5px; line-height: 1.6;
+}
+
+@media (max-width: 860px) {
+  .ef-track-active-head { flex-direction: column; }
+  .ef-countdown { align-self: stretch; }
+  .ef-inline-form { flex-wrap: wrap; }
+  .ef-row-actions { white-space: normal; }
+  .ef-row-actions form + form { margin-left: 0; }
+}
