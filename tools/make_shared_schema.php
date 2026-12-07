@@ -124,7 +124,22 @@ if ($check) {
             . "Run: php tools/make_shared_schema.php\n");
         exit(1);
     }
-    if ($current !== $derived) {
+    /* Compared with line endings normalised, NOT byte for byte.
+ *
+ * 7 December 2026. This check failed the whole suite on a file whose content
+ * was identical. git stores the derived file with LF; on a Windows checkout
+ * autocrlf writes it to disk as CRLF; the generator then produces LF again,
+ * and a byte comparison called that drift. It passed for weeks only because
+ * the file had last been written by the generator rather than by a checkout,
+ * so `git reset --hard` was enough to break it.
+ *
+ * What this check exists to catch is a MISSING TABLE or a changed column in a
+ * file somebody edited by hand. Line endings are not that, and a check that
+ * cries wolf is worse than no check: the third time that lesson has been paid
+ * for in this repository. */
+$normalise = static fn(string $text): string => str_replace("\r\n", "\n", $text);
+
+if ($normalise($current) !== $normalise($derived)) {
         fwrite(STDERR, "database/01_schema_shared_host.sql is out of step with"
             . " 01_schema.sql.\nRun: php tools/make_shared_schema.php\n");
         exit(1);
