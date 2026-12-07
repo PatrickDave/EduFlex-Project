@@ -553,6 +553,48 @@ lawfully distribute:
 card, and they are the answer when a panelist asks where this came from. Read
 them before adding a row.
 
-The two seeded materials are a Civil Service General Information primer,
-written from the Constitution and RA 6713, and a UPCAT Mathematics primer
-written from scratch.
+### Coverage: every subject area of every examination EduFlex names
+
+The first two materials, a Civil Service General Information primer written
+from the Constitution and RA 6713 and a UPCAT Mathematics primer written from
+scratch, covered **one subject area each of two examinations**. Every other
+area of every other examination still read "No data", so a learner who chose
+Civil Service Sub-Professional got the shape of their examination and nothing
+to study. Five more were added the same day, 7 December 2026:
+
+| Material | Examination | Areas it covers |
+| --- | --- | --- |
+| Civil Service: Verbal, Analytical and Numerical Ability | CSC Professional | Verbal, Analytical, Numerical |
+| Civil Service Sub-Professional Reviewer | CSC Sub-Professional | Verbal, Numerical, Clerical, General Information |
+| UPCAT Language, Reading and Science Primer | UPCAT | Language Proficiency, Reading Comprehension, Science |
+| Life Insurance Fundamentals | IC Traditional Life Agent | all four |
+| LET Reviewer: General and Professional Education | PRC LET | all three |
+
+Seven materials, 46 chunks, 9,893 words. **Every subject area of all five
+named examinations now has starter material**, and `tests/starters_test.php`
+reads the seed out of `01_schema.sql` and fails if one does not.
+
+**The three GENERIC tracks are deliberately left bare**: `lic-generic`,
+`prc-board-review` and `cert-generic`. They are not one particular
+examination; they exist so a learner can pick a shape and rename its areas for
+an examination EduFlex does not name, and a "generic licensure primer" would
+be padding rather than revision material. `starter_none_notice()` says so on
+the screen, because showing nothing at all reads as a page that failed to
+load. The same sentence covers a learner's own custom track, which has no slug.
+
+**A mistyped subject-area name inserts NOTHING and says nothing about it.**
+The seed places a topic by joining on `exam_subject_area.name`, so a typo
+matches no row and the material arrives with chunks and no topics, which looks
+exactly like a broken upload. That is the one failure the coverage checks in
+`tests/starters_test.php` exist to catch; both were run against a deliberately
+mistyped name and a deliberately uncovered new track before being trusted.
+
+**Seeded in all three places, as every schema change must be.** The rows are
+in `01_schema.sql` for a fresh install and in `02_migrations.sql` plus a
+`tools/migrate.php` entry for an existing one. **That entry's check asks for
+the new slugs, not for a table**: the three tables already exist on any
+install that ran the first starter migration, so a table-existence check would
+report "already present" and the new rows would never arrive. Proved by
+building a probe database at the pre-seed state, migrating it, and diffing all
+46 rows against a fresh install: identical, and a second run reports nothing
+to do.

@@ -267,6 +267,146 @@ check('and it never writes a mastery score it has not earned', (function () {
         && str_contains($src, 'VALUES (?, ?, ?, 0, ?, 0)');
 })());
 
+/* -------------------------------------------------------------------------
+   Every named examination is covered, read out of the seed itself.
+
+   The first two starters covered ONE subject area each of two examinations,
+   and every other area of every other examination read "No data". A learner
+   who chose Civil Service Sub-Professional got a shape and nothing to study.
+
+   This reads 01_schema.sql rather than a fixture, because the thing worth
+   asserting is the SEED: a new examination added without a starter, or a
+   starter whose subject-area name has a typo in it, both pass every other
+   check in this file and then fail silently on a real database. The JOIN in
+   the seed matches on a.name, so a mistyped name inserts nothing at all and
+   says nothing about it.
+   ------------------------------------------------------------------------- */
+
+section('Every examination EduFlex names has a starter for each of its areas');
+
+$schema = (string) file_get_contents(__DIR__ . '/../database/01_schema.sql');
+
+// The tracks, from the VALUES list.
+preg_match_all(
+    "/^\s*\('([a-z0-9-]+)', '([^']+)', '([a-z_]+)'/m",
+    $schema, $m, PREG_SET_ORDER
+);
+$tracks = [];
+foreach ($m as $row) { $tracks[$row[1]] = $row[2]; }
+
+// The subject areas, from the UNION ALL list.
+preg_match_all(
+    "/^\s*SELECT '([a-z0-9-]+)'(?: AS slug)?,\s*'([^']+)'/m",
+    $schema, $m, PREG_SET_ORDER
+);
+$areas = [];
+foreach ($m as $row) { $areas[$row[1]][] = $row[2]; }
+
+// Which track each starter material belongs to.
+preg_match_all(
+    "/INSERT IGNORE INTO starter_material.*?SELECT '([a-z0-9-]+)',.*?WHERE t\.slug = '([a-z0-9-]+)'/s",
+    $schema, $m, PREG_SET_ORDER
+);
+$materialTrack = [];
+foreach ($m as $row) { $materialTrack[$row[1]] = $row[2]; }
+
+// Which subject area each starter topic is placed under.
+preg_match_all(
+    "/INSERT IGNORE INTO starter_topic.*?SELECT s\.starter_material_id, '([^']+)'"
+    . ".*?a\.name = '([^']+)'.*?WHERE s\.slug = '([a-z0-9-]+)'/s",
+    $schema, $m, PREG_SET_ORDER
+);
+$covered = [];   // track slug => [area name => topic count]
+$topicsBySlug = [];
+foreach ($m as $row) {
+    $track = $materialTrack[$row[3]] ?? '?';
+    $covered[$track][$row[2]] = ($covered[$track][$row[2]] ?? 0) + 1;
+    $topicsBySlug[$row[3]][] = $row[1];
+}
+
+check('the seed parses: eight tracks', count($tracks) === 8);
+check('with their subject areas', count($areas) === 8);
+check('and seven starter materials', count($materialTrack) === 7);
+check('carrying 46 topics between them',
+    array_sum(array_map('count', $topicsBySlug)) === 46);
+
+/* The three generic shapes are deliberately bare. They are not one particular
+   examination, so a "generic licensure primer" would be padding. */
+$generic = ['lic-generic', 'prc-board-review', 'cert-generic'];
+
+$named = array_values(array_diff(array_keys($tracks), $generic));
+check('five examinations are named rather than generic shapes',
+    count($named) === 5);
+
+foreach ($named as $slug) {
+    $missing = [];
+    foreach ($areas[$slug] ?? [] as $area) {
+        if (($covered[$slug][$area] ?? 0) === 0) { $missing[] = $area; }
+    }
+    check(sprintf('%s: every subject area has starter material%s',
+            $slug, $missing === [] ? '' : ' (missing ' . implode(', ', $missing) . ')'),
+        $missing === [] && ($areas[$slug] ?? []) !== []);
+}
+
+/* The other direction. A starter topic placed under a name no subject area of
+   its own track carries inserts NOTHING, silently: the seed's JOIN simply
+   matches no row. That is the one failure this section exists to catch. */
+$orphans = [];
+foreach ($covered as $slug => $placed) {
+    foreach (array_keys($placed) as $area) {
+        if (!in_array($area, $areas[$slug] ?? [], true)) {
+            $orphans[] = "$slug / $area";
+        }
+    }
+}
+check('no starter topic names a subject area its track does not have'
+    . ($orphans === [] ? '' : ': ' . implode('; ', $orphans)), $orphans === []);
+
+check('the three generic shapes are left bare on purpose', (function () use ($covered, $generic) {
+    foreach ($generic as $slug) {
+        if (($covered[$slug] ?? []) !== []) { return false; }
+    }
+    return true;
+})());
+
+section('What a panelist is shown, and what a bare track says');
+
+check('every seeded starter names a source', (function () use ($schema) {
+    preg_match_all(
+        "/INSERT IGNORE INTO starter_material.*?'([^']*)', '([^']*)', 1, \d+\s*\n\s*FROM exam_track/s",
+        $schema, $m, PREG_SET_ORDER
+    );
+    if (count($m) !== 7) { return false; }
+    foreach ($m as $row) {
+        if (trim($row[1]) === '' || trim($row[2]) === '') { return false; }
+    }
+    return true;
+})());
+
+check('and every one is seeded with to_verify set, like every weight',
+    substr_count($schema, ", 1, 10\n  FROM exam_track")
+    + substr_count($schema, ", 1, 11\n  FROM exam_track")
+    + substr_count($schema, ", 1, 12\n  FROM exam_track")
+    + substr_count($schema, ", 1, 13\n  FROM exam_track")
+    + substr_count($schema, ", 1, 14\n  FROM exam_track") === 5);
+
+check('a generic shape explains why it has no reviewer',
+    str_contains(starter_none_notice(['slug' => 'lic-generic']),
+        'a shape you fill in yourself'));
+check('so does a learner\'s own custom track, which has no slug at all',
+    str_contains(starter_none_notice(['slug' => null]),
+        'a shape you fill in yourself'));
+check('a named examination that simply has none yet says so instead',
+    str_contains(starter_none_notice(['slug' => 'upcat']), 'yet'));
+check('and both point the learner at their own material',
+    str_contains(starter_none_notice(['slug' => 'lic-generic']), 'Materials')
+    && str_contains(starter_none_notice(['slug' => 'upcat']), 'Materials'));
+
+check('the page says it, rather than leaving a blank space', (function () {
+    $src = (string) file_get_contents(__DIR__ . '/../app/exam_track.php');
+    return str_contains($src, 'starter_none_notice($active)');
+})());
+
 echo "\n==============================\n";
 echo "Passed: $passed   Failed: $failed\n";
 exit($failed === 0 ? 0 : 1);

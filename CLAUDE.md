@@ -133,7 +133,7 @@ inside thirty days. A learner with no examination gets a quiet prompt.
 It calls `readiness_for()` on page load, which is arithmetic and two queries.
 **Nothing on a page load may spend quota**, and this does not.
 
-`tests/tracks_browser_test.py`, 33 checks, is the sixth browser suite. It
+`tests/tracks_browser_test.py`, 47 checks, is the sixth browser suite. It
 registers its own throwaway account, seeds topics through
 `tests/tracks_fixture.php` because detection costs quota, and removes the
 account afterwards through `auth_delete_account()`. The fixture refuses any
@@ -167,8 +167,8 @@ Choosing an examination gives EduFlex a shape; it does not give the learner
 anything to study.
 
 `includes/starters.php`, three tables (SCHEMA-NOTES.md 18), a card on My
-Examination, `app/actions/starter_add.php`, `tests/starters_test.php` (39
-checks) and nine more in the browser suite.
+Examination, `app/actions/starter_add.php`, `tests/starters_test.php` (58
+checks) and thirteen more in the browser suite.
 
 **The text is rows, not a file.** `resource_chunk.content` already stores what
 EduFlex extracted from an upload, so a starter material is those rows written
@@ -180,9 +180,30 @@ InfinityFree's 10 MB file cap never enters into it.
 **Nothing copied from a commercial reviewer, ever.** Only works of the
 Government of the Philippines, openly licensed material with attribution, or
 prose the team wrote. `source_note` and `licence_note` are shown on the card
-and are the answer when a panelist asks. The two seeded are a Civil Service
-General Information primer, written from the Constitution and RA 6713, and a
-UPCAT Mathematics primer written from scratch.
+and are the answer when a panelist asks.
+
+**Seven materials, 46 chunks, 9,893 words, covering EVERY subject area of all
+five examinations EduFlex names.** The first two covered one area each of two
+examinations and every other area still read "No data", which is the problem
+they were added to solve, half solved. The rest went in the same day: a CSC
+Professional verbal/analytical/numerical reviewer, a CSC Sub-Professional
+reviewer across all four areas, a UPCAT language/reading/science primer, Life
+Insurance Fundamentals across all four IC areas, and a LET reviewer across all
+three. SCHEMA-NOTES.md 18 has the table.
+
+**The three GENERIC tracks have no starter, on purpose.** `lic-generic`,
+`prc-board-review` and `cert-generic` are shapes a learner renames for an
+examination EduFlex does not name, so a "generic licensure primer" would be
+padding. `starter_none_notice()` says which kind of track it is and points at
+Materials; showing nothing reads as a page that failed to load. It covers a
+learner's own custom track too, which has no slug.
+
+**A mistyped subject-area name in the seed inserts NOTHING and reports
+nothing**, because the placement joins on `exam_subject_area.name`. The
+material then arrives with chunks and no topics, which looks exactly like a
+broken upload. `tests/starters_test.php` parses the seed out of
+`01_schema.sql` and fails on an uncovered area or a name no track carries;
+both checks were run against deliberate regressions before being trusted.
 
 **One caveat that is the adviser's call, not the code's:** the provision that
 puts government works outside copyright also requires agency approval for
@@ -509,7 +530,7 @@ exploitable defect the hardening pass found.
 
 ## Test counts
 
-2064 PHP checks across twenty-one suites, all passing, plus 332 browser checks.
+2083 PHP checks across twenty-one suites, all passing, plus 337 browser checks.
 Both totals are the sum of the lists below; if they stop agreeing, the list
 is right and the sentence is stale.
 
@@ -517,9 +538,9 @@ is right and the sentence is stale.
 auth 112 | extract 44 | ai 96 | questions 73 | attempts 100 | chat 75
 notifications 93 | support 84 | settings 63 | security 97 | avatar 91
 rubric 69 | legal 76 | manuscript 75 | subscription 184 | exams 46
-assessments 102 | tracks 142 | starters 39 | verification 101 | admin 302
+assessments 102 | tracks 142 | starters 58 | verification 101 | admin 302
 runner_browser 54 | chat_browser 29 | video_browser 31 | password_browser 23
-modules_browser 36 | tracks_browser 42 | assessments_browser 53 | plans_browser 64
+modules_browser 36 | tracks_browser 47 | assessments_browser 53 | plans_browser 64
 ```
 
 **The site's URL differs between the team's machines**, so a browser suite

@@ -211,6 +211,15 @@ $chosenIds = array_map(static fn(array $r): int => (int) $r['exam_track_id'], $m
                 <?php endforeach; ?>
               </div>
             </section>
+          <?php else: ?>
+            <?php /* A blank space here reads as a page that failed to load.
+                     starter_none_notice() says which kind of track this is and
+                     what to do instead. */ ?>
+            <section class="ef-card">
+              <h3>Nothing to practise yet?</h3>
+              <p class="ef-second"><?= e(starter_none_notice($active)) ?></p>
+              <a class="ef-btn ef-btn-sm" href="materials.php">Upload material</a>
+            </section>
           <?php endif; ?>
         <?php endif; ?>
 

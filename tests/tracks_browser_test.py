@@ -138,6 +138,11 @@ with sync_playwright() as p:
     starters = page.locator("form[action='actions/starter_add.php']")
     check("a ready-made reviewer is offered for this examination",
           starters.count() >= 1, "%d offered" % starters.count())
+    # Every subject area of a named examination has starter material, so UPCAT's
+    # four areas take more than one reviewer between them. One reviewer here was
+    # the first version, and it left three of the four areas reading "No data".
+    check("enough of them to cover all four of its subject areas",
+          starters.count() >= 2, "%d offered" % starters.count())
     check("each one says where its text came from and why it may be shipped",
           page.locator(".ef-starter-source").count() >= 1)
     check("and the page says they are notes, not examination questions",
@@ -241,6 +246,30 @@ with sync_playwright() as p:
     other = page.locator("form.ef-track-card").filter(has_text="UPCAT")
     check("an examination already chosen cannot be chosen twice",
           page.locator("button:disabled", has_text="Already chosen").count() >= 1)
+
+    # --------------------------------- a track that has no reviewer, on purpose
+    # The three generic shapes are not one particular examination, so no starter
+    # is seeded for them. Showing nothing at all was the first version, and a
+    # learner reads a blank space as a page that failed to load.
+    # Choosing adds it to the learner's list; it does NOT steal the active slot
+    # from an examination they already chose, so switching is a second step.
+    page.locator("form.ef-track-card").filter(
+        has_text="Board Examination Review").first.locator(
+        "button[type='submit']").click()
+    page.wait_for_timeout(1500)
+    page.locator("tr").filter(has_text="Board Examination Review").first.locator(
+        "form[action='actions/track_active.php'] button").click()
+    page.wait_for_timeout(1500)
+    check("switching the active examination works",
+          page.locator(".ef-track-active h3",
+                       has_text="Board Examination Review").count() == 1)
+    body = text()
+    check("a generic shape offers no ready-made reviewer",
+          page.locator("form[action='actions/starter_add.php']").count() == 0)
+    check("and says why instead of leaving a blank space",
+          "a shape you fill in yourself" in body)
+    check("pointing the learner at their own material",
+          page.locator("a.ef-btn[href='materials.php']").count() >= 1)
 
     check("no JavaScript errors anywhere", js_errors == [], str(js_errors[:2]))
 

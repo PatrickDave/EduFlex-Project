@@ -247,3 +247,35 @@ function starter_is_copy(array $resource): bool
 {
     return isset($resource['starter_material_id']) && $resource['starter_material_id'] !== null;
 }
+
+/**
+ * What to say when the chosen examination has no ready-made reviewer.
+ *
+ * Every examination EduFlex NAMES has one covering each of its subject areas.
+ * The three that do not are the generic shapes, lic-generic, prc-board-review
+ * and cert-generic, together with any track a learner described themselves:
+ * those exist precisely so somebody can pick a shape for an examination
+ * EduFlex does not know, and a "generic licensure primer" would be padding
+ * rather than revision material.
+ *
+ * Saying nothing was the first version, and it is worse than this sentence. A
+ * learner who sees a ready-made reviewer on one examination and a blank space
+ * on another reads the blank as a page that failed to load.
+ */
+function starter_none_notice(array $track): string
+{
+    $generic = ['lic-generic', 'prc-board-review', 'cert-generic'];
+    $slug    = (string) ($track['slug'] ?? '');
+
+    if ($slug === '' || in_array($slug, $generic, true)) {
+        return 'EduFlex has no ready-made reviewer for this examination, because '
+             . 'this track is a shape you fill in yourself rather than one '
+             . 'particular examination. Upload your own reviewer or handouts under '
+             . 'Materials and EduFlex will sort their topics into the subject '
+             . 'areas above.';
+    }
+
+    return 'EduFlex has no ready-made reviewer for this examination yet. Upload '
+         . 'your own reviewer or handouts under Materials and EduFlex will sort '
+         . 'their topics into the subject areas above.';
+}
