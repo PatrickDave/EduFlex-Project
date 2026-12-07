@@ -123,6 +123,31 @@ quarter of the paper beats a 55 in a twentieth. An area with no data outranks
 every area with some, because you cannot be ready for a part you never
 touched.
 
+### On the dashboard too, and a browser suite
+
+The examination strip on `app/dashboard.php` reuses `.ef-plan-strip`
+wholesale rather than inventing a second look for the same shape of row: the
+active examination, the countdown and the readiness figure, turning amber
+inside thirty days. A learner with no examination gets a quiet prompt.
+
+It calls `readiness_for()` on page load, which is arithmetic and two queries.
+**Nothing on a page load may spend quota**, and this does not.
+
+`tests/tracks_browser_test.py`, 33 checks, is the sixth browser suite. It
+registers its own throwaway account, seeds topics through
+`tests/tracks_fixture.php` because detection costs quota, and removes the
+account afterwards through `auth_delete_account()`. The fixture refuses any
+address not starting `trackaudit_`, the same guard `modules_fixture.php`
+carries and for the same reason.
+
+**It asserts the readiness NUMBER, not merely that a number is there.** Four
+areas at 25 per cent, mastery 40, 60, 80 and 90, giving 67.50 and a displayed
+68, worked out in the fixture's own docblock. That is what makes it a test of
+the arithmetic rather than of the markup.
+
+It also proved the cascade: the Custom track the suite creates disappears
+with the account, leaving no rows behind.
+
 ### One bug worth remembering from Stage D
 
 **Weighting must never be load-bearing.** The first version let a
@@ -175,6 +200,7 @@ python tests\video_browser_test.py     # the explainer dialog
 python tests\password_browser_test.py  # the show/hide password control
 python tests\runner_browser_test.py    # practice end to end
 python tests\chat_browser_test.py      # the companion end to end
+python tests\tracks_browser_test.py    # My Examination, end to end
 ```
 
 The `$env:` line lasts only for that window, so set it again each time you open
@@ -182,9 +208,10 @@ a new one. On Mac or Linux it is `python3` and `export EDUFLEX_CHROMIUM=...`,
 and that variable can be left unset once `playwright install chromium` has run.
 
 **`runner_browser_test.py` and `chat_browser_test.py` drop and recreate the
-`eduflex` database. Never point them at data worth keeping.** The other three
+`eduflex` database. Never point them at data worth keeping.** The other four
 are safe against Patrick's working install: `video` and `password` only read
-public pages, and `modules` creates and deletes its own throwaway account.
+public pages, and `modules` and `tracks` each create and delete their own
+throwaway account.
 
 `playwright install chromium` times out on this connection. Point the suites at
 the Chrome that is already installed instead:
@@ -428,19 +455,26 @@ exploitable defect the hardening pass found.
 
 ## Test counts
 
-1883 PHP checks across nineteen suites, all passing, plus 290 browser checks:
+2025 PHP checks across twenty suites, all passing, plus 323 browser checks.
+Both totals are the sum of the lists below; if they stop agreeing, the list
+is right and the sentence is stale.
 
 ```
 auth 112 | extract 44 | ai 96 | questions 73 | attempts 100 | chat 75
 notifications 93 | support 84 | settings 63 | security 97 | avatar 91
 rubric 69 | legal 76 | manuscript 75 | subscription 184 | exams 46
-assessments 102 | verification 101 | admin 302
+assessments 102 | tracks 142 | verification 101 | admin 302
 runner_browser 54 | chat_browser 29 | video_browser 31 | password_browser 23
-modules_browser 36 | assessments_browser 53 | plans_browser 64
+modules_browser 36 | tracks_browser 33 | assessments_browser 53 | plans_browser 64
 ```
 
-On this machine the site is served at `http://localhost/EduFlex-Project-main`,
-not `/eduflex-ui`, so set `$env:EDUFLEX_BASE` to that before a browser suite.
+**The site's URL differs between the team's machines**, so a browser suite
+may need `$env:EDUFLEX_BASE` set before it will reach anything. On Patrick's
+XAMPP it is `http://localhost/eduflex-ui`, which is what every suite
+defaults to and what `tracks_browser_test.py` was run against on
+7 December 2026. On Andrew's it is `http://localhost/EduFlex-Project-main`.
+A suite that reports nothing but connection failures is almost always this
+and not a broken page.
 Playwright was installed into Python 3.12 on 3 December 2026.
 
 5 of the 32 extraction checks need the PHP zip extension, because building a

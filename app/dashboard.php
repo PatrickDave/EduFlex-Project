@@ -12,6 +12,7 @@ require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/stats.php';
 require_once __DIR__ . '/../includes/subscription.php';
 require_once __DIR__ . '/../includes/analytics.php';
+require_once __DIR__ . '/../includes/tracks.php';
 auth_require_login();
 
 $user   = auth_user();
@@ -126,6 +127,54 @@ $weekMax   = max(1, max(array_column($week, 'value')));
           </span>
           <a class="ef-plan-strip-link" href="pricing.php"><?= $planNow['effective'] === SUBSCRIPTION_DEFAULT_PLAN ? 'See plans' : 'Manage plan' ?></a>
         </div>
+
+        <?php
+        /* The examination strip (7 December 2026). Revision sheet item 1.
+           Reuses .ef-plan-strip wholesale rather than inventing a second
+           look for the same shape of row: one line, a label, a detail and a
+           link. Display only, and it reads nothing a page render should not.
+
+           readiness_for() is arithmetic and two queries, so this costs no
+           provider call. Rule: nothing on a page load may spend quota. */
+        $examNow  = track_active($uid);
+        $examReady = $examNow === null ? null : readiness_for($uid);
+        ?>
+        <?php if ($examNow === null): ?>
+          <div class="ef-plan-strip">
+            <span class="ef-plan-strip-label">Examination</span>
+            <span class="ef-plan-strip-detail">
+              You have not told EduFlex which examination you are preparing for,
+              so your topics are not grouped or weighted yet.
+            </span>
+            <a class="ef-plan-strip-link" href="exam_track.php">Choose one</a>
+          </div>
+        <?php else: ?>
+          <div class="ef-plan-strip<?php
+              $cd = $examNow['countdown'];
+              echo $cd !== null && in_array($cd['band'], ['today', 'near'], true) ? ' is-warning' : '';
+          ?>">
+            <span class="ef-plan-strip-label">Examination</span>
+            <span class="ef-plan-strip-detail">
+              <strong><?= e((string) $examNow['name']) ?></strong>
+              <?php if ($cd !== null): ?>
+                &middot; <?= e((string) $cd['label']) ?>
+              <?php endif; ?>
+              <?php if ($examReady !== null && $examReady['ok']): ?>
+                <?php if ($examReady['readiness'] === null): ?>
+                  &middot; readiness not measurable yet, answer
+                  <?= (int) MASTERY_MIN_ITEMS ?> questions in a subject area
+                <?php else: ?>
+                  &middot; readiness
+                  <span class="ef-band ef-band-<?= e((string) $examReady['band']) ?>">
+                    <?= number_format((float) $examReady['readiness'], 0) ?>
+                  </span>
+                  over <?= number_format($examReady['coverage'], 0) ?>% of the paper
+                <?php endif; ?>
+              <?php endif; ?>
+            </span>
+            <a class="ef-plan-strip-link" href="exam_track.php">My Examination</a>
+          </div>
+        <?php endif; ?>
 
         <div class="ef-page-head">
           <div>

@@ -1,0 +1,225 @@
+"""EduFlex -- My Examination, in a real browser.
+
+    python tests\\tracks_browser_test.py
+
+Covers revision sheet item 1 (FEROLINO): choosing a licensing or qualifying
+examination, counting down to it, grouping the learner's own topics under its
+subject areas, and the readiness score weighted by those areas.
+
+It is self-contained and leaves nothing behind. It registers its own throwaway
+account, seeds topics through tests/tracks_fixture.php because detection costs
+provider quota, and removes the account afterwards through
+auth_delete_account(), which is the learner's own withdrawal mechanism.
+
+SPENDS NO PROVIDER QUOTA. Nothing on these pages calls one: the topic matcher
+is word overlap in PHP and the readiness score is arithmetic, which is the
+whole point of both.
+
+Needs Apache and MySQL running. Set EDUFLEX_BASE if your URL differs, and
+EDUFLEX_CHROMIUM to a Chrome binary, because `playwright install chromium`
+times out on this connection:
+
+    $env:EDUFLEX_CHROMIUM = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+"""
+
+import os
+import subprocess
+import sys
+import time
+
+from playwright.sync_api import sync_playwright
+
+BASE = os.environ.get("EDUFLEX_BASE", "http://localhost/eduflex-ui")
+CHROME = os.environ.get("EDUFLEX_CHROMIUM") or None
+PHP = os.environ.get("EDUFLEX_PHP", r"C:\xampp\php\php.exe")
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FIXTURE = os.path.join(HERE, "tracks_fixture.php")
+
+# The fixture helper refuses any address that does not start with this.
+EMAIL = "trackaudit_%d@example.com" % int(time.time())
+PASSWORD = "TrackAudit2026!"
+
+results = []
+js_errors = []
+
+
+def check(name, ok, note=""):
+    results.append((name, bool(ok), note))
+    print("  %s  %s%s" % ("PASS" if ok else "FAIL", name,
+                          ("  (%s)" % note) if note else ""))
+
+
+def fixture(command):
+    out = subprocess.run([PHP, FIXTURE, command, EMAIL],
+                         capture_output=True, text=True)
+    if out.returncode != 0:
+        print("  fixture %s failed: %s" % (command, out.stderr.strip()[:200]))
+    return out.returncode == 0
+
+
+print("EduFlex My Examination browser suite")
+print("=" * 60)
+print("account: %s" % EMAIL)
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(executable_path=CHROME)
+    page = browser.new_page(viewport={"width": 1280, "height": 1000})
+    page.on("pageerror", lambda e: js_errors.append(str(e)[:160]))
+
+    def text():
+        return page.inner_text("body")
+
+    # ---------------------------------------------------------------- set up
+    page.goto(BASE + "/register.php", wait_until="load")
+    page.fill("#name", "Track Audit")
+    page.fill("#email", EMAIL)
+    page.fill("#password", PASSWORD)
+    page.fill("#confirm_password", PASSWORD)
+    page.check("input[name='agree']")
+    page.click("button[type='submit']")
+    page.wait_for_timeout(1600)
+
+    page.fill("#email", EMAIL)
+    page.fill("#password", PASSWORD)
+    page.click("button[type='submit']")
+    page.wait_for_timeout(2200)
+    signed_in = "dashboard.php" in page.url
+    check("the throwaway account signs in", signed_in, page.url)
+    if not signed_in:
+        print("\nCannot continue without a session.")
+        browser.close()
+        sys.exit(1)
+
+    # ----------------------------------------- the dashboard before a choice
+    check("the dashboard asks the learner to choose an examination",
+          "not told EduFlex which examination" in text())
+
+    # ------------------------------------------------------------ the picker
+    page.goto(BASE + "/app/exam_track.php", wait_until="load")
+    page.wait_for_timeout(600)
+
+    check("My Examination is in the learner nav",
+          page.locator("a.ef-nav-item[href='exam_track.php']").count() == 1)
+
+    # Every line of the adviser's revision sheet must be represented.
+    for heading in ["Licensing examinations", "Board examinations (PRC)",
+                    "Civil Service (CSC)", "Insurance Commission",
+                    "Professional certifications", "College entrance"]:
+        check("the sheet's '%s' is offered" % heading,
+              page.locator("h4.ef-track-cat", has_text=heading).count() >= 1)
+
+    check("the page says items are not official examination questions",
+          "does not hold official examination questions" in text())
+
+    # -------------------------------------------------- choosing, with a date
+    far = time.strftime("%Y-%m-%d", time.localtime(time.time() + 60 * 60 * 24 * 100))
+    card = page.locator("form.ef-track-card").filter(has_text="UPCAT").first
+    card.locator("input[type='date']").fill(far)
+    card.locator("button[type='submit']").click()
+    page.wait_for_timeout(1500)
+
+    check("choosing an examination makes it the active one",
+          page.locator(".ef-track-active h3", has_text="UPCAT").count() == 1)
+    check("the countdown shows a round number of days",
+          page.locator(".ef-countdown-num").count() == 1
+          and page.locator(".ef-countdown-num").inner_text().strip() == "100",
+          page.locator(".ef-countdown-num").inner_text().strip()
+          if page.locator(".ef-countdown-num").count() else "no countdown")
+    check("its four subject areas are listed",
+          page.locator("table.ef-track-areas tbody tr").count() == 4)
+    check("the placeholder weights are declared, not hidden",
+          "Table of Specifications" in text())
+
+    # ----------------------------------------------------- topics and mapping
+    check("the fixture seeds four topics", fixture("seed"))
+
+    page.goto(BASE + "/app/exam_track.php", wait_until="load")
+    page.locator("form[action='actions/track_remap.php'] button").click()
+    page.wait_for_timeout(1500)
+
+    flash = page.locator(".ef-alert-ok").first.inner_text()
+    check("three topics are placed and one is left alone",
+          "Placed 3 topics" in flash and "1 still unassigned" in flash, flash[:90])
+    check("the unmatched topic is shown rather than hidden",
+          "Photosynthesis in Plants" in text())
+    check("and it is under Unassigned",
+          page.locator("h4.ef-track-cat", has_text="Unassigned").count() == 1)
+
+    # The learner corrects one by hand, and it must stick.
+    row = page.locator("table.ef-map-table tr").filter(
+        has_text="Photosynthesis in Plants").first
+    row.locator("select").select_option(label="Science")
+    row.locator("button[type='submit']").click()
+    page.wait_for_timeout(1500)
+    check("a hand-placed topic is marked as the learner's",
+          page.locator(".ef-chip", has_text="You placed this").count() == 1)
+
+    page.locator("form[action='actions/track_remap.php'] button").click()
+    page.wait_for_timeout(1400)
+    check("re-checking does NOT undo the learner's correction",
+          page.locator(".ef-chip", has_text="You placed this").count() == 1)
+
+    # --------------------------------------------------------------- readiness
+    page.goto(BASE + "/app/exam_track.php", wait_until="load")
+    page.wait_for_timeout(600)
+
+    # Science now holds the hand-placed topic at 90 over 10 answers, so:
+    #   (25*40 + 25*60 + 25*80 + 25*90) / 100 = 6750 / 100 = 67.50 -> "68"
+    #   coverage 100%, because every area now has data.
+    score = page.locator(".ef-readiness .ef-countdown-num")
+    check("a readiness score is shown", score.count() == 1)
+    check("and it is the weighted average, 68",
+          score.count() == 1 and score.inner_text().strip() == "68",
+          score.inner_text().strip() if score.count() else "none")
+    check("coverage says the whole paper is spoken for",
+          "covering 100% of the paper" in text())
+    check("every subject area is listed with its weight",
+          page.locator("section.ef-card table tbody tr").count() >= 4)
+    check("one area is marked to study next",
+          page.locator(".ef-chip", has_text="Study this next").count() == 1)
+
+    # ------------------------------------------------------- the custom track
+    page.fill("#custom_name", "Criminologist Licensure Examination")
+    page.fill("#custom_areas",
+              "Criminal Jurisprudence\nLaw Enforcement Administration\nCriminalistics")
+    page.click("form[action='actions/track_custom.php'] button[type='submit']")
+    page.wait_for_timeout(1500)
+    check("a learner can describe an examination EduFlex does not know",
+          "Criminologist Licensure Examination" in text())
+    check("its weights are flagged unconfirmed like every other",
+          "placeholders" in text())
+
+    # ------------------------------------------------------- the dashboard now
+    page.goto(BASE + "/app/dashboard.php", wait_until="load")
+    page.wait_for_timeout(600)
+    body = text()
+    check("the dashboard names the active examination", "UPCAT" in body)
+    check("and carries the countdown", "100 days to go" in body)
+    check("and the readiness figure", "readiness" in body.lower())
+
+    # ------------------------------------------------------------- scoping
+    page.goto(BASE + "/app/exam_track.php", wait_until="load")
+    other = page.locator("form.ef-track-card").filter(has_text="UPCAT")
+    check("an examination already chosen cannot be chosen twice",
+          page.locator("button:disabled", has_text="Already chosen").count() >= 1)
+
+    check("no JavaScript errors anywhere", js_errors == [], str(js_errors[:2]))
+
+    browser.close()
+
+# --------------------------------------------------------------------- tidy up
+print("")
+check("the throwaway account is removed afterwards", fixture("cleanup"))
+
+print("=" * 60)
+ok = len([r for r in results if r[1]])
+print("Passed: %d   Failed: %d" % (ok, len(results) - ok))
+
+failures = [r for r in results if not r[1]]
+if failures:
+    print("\nNot working:")
+    for name, _, note in failures:
+        print("  %s%s" % (name, ("  -- " + note) if note else ""))
+
+sys.exit(1 if failures else 0)
