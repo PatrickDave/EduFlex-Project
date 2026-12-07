@@ -17,6 +17,65 @@ The system takes a document a student uploads, reads it, works out what topics i
 covers, writes practice questions from it, scores the answers, and tracks mastery
 per topic. A chat companion answers questions from that same material.
 
+## Exam tracks (revision sheet item 1, FEROLINO)
+
+Built 7 December 2026 on top of Andrew's branch. `includes/tracks.php`,
+`app/exam_track.php` (My Examination, in the learner nav above Practice),
+seven `app/actions/track_*.php` endpoints, `tests/tracks_test.php` (101
+checks). Schema in SCHEMA-NOTES.md 17.
+
+**Nothing here costs a provider call, and the suite asserts it.** A countdown
+or a weighting a panel cannot reproduce by hand is worth less than no number
+at all, which is the same reasoning that keeps the mastery model arithmetic.
+
+**`category` maps one to one onto the adviser's sheet**, so the revision can
+be checked line by line: licensure, prc_board, civil_service, insurance,
+certification, college_entrance, and custom for the sheet's "etc.". Eight
+tracks are seeded across the six real categories.
+
+### The topic to subject area matcher is word overlap, deliberately
+
+`topic_map_score()` is the fraction of the SHORTER name's meaningful words
+that appear in the other, after lowercasing, splitting on anything that is not
+a letter or digit, and dropping stopwords. `TOPIC_MAP_MIN_SCORE` is 0.5.
+
+Three reasons it is not a model call, and none of them is laziness:
+
+- Detection already costs quota and the brief says to leave those guards
+  alone. A second call per upload doubles the bill for a judgement anyone
+  should be able to check.
+- It is explainable. "Why is this under Numerical Ability?" has an answer.
+- The learner corrects it anyway, so accuracy past the threshold buys little.
+
+**Below the threshold it maps nothing.** "Photosynthesis in Plants" against
+the four UPCAT areas scores 0 and is left Unassigned, which is the right
+answer rather than a guess. Verified in a browser: five seeded topics, four
+placed, that one left alone.
+
+**An automatic pass NEVER overwrites `mapped_by = 'learner'`.** It selects
+only topics with no mapping row at all. Without that, the next upload would
+silently undo a correction and the learner would have no way of knowing why.
+
+### Two bugs the tests caught before anything shipped
+
+- **`topic_map_set()` deleted the old mapping BEFORE validating the new
+  subject area.** A POST naming an area from somebody else's Custom track was
+  refused, and still destroyed a mapping the learner had made by hand.
+  Validation now comes first. The check that caught it is "learner 1's own
+  mapping survived that attempt".
+- **The subject-area `<select>` collapsed to a bare chevron.** `.ef-input` is
+  `width: 100%`, which as a flex item resolves to nothing, so the learner
+  could not see which area was selected. 190px minimum now, confirmed by
+  measuring the rendered element rather than by looking.
+
+### Still placeholders
+
+Every seeded weight is split evenly and carries `to_verify = 1`, and
+`track_verify_notice()` is the single sentence that says so on screen. The
+team has no Table of Specifications yet. Confirming two or three examinations
+properly with the governing body is worth more than eight that look
+authoritative; the design takes real numbers without a migration.
+
 ## Stack and how to run it
 
 - PHP 8.x, MySQL 8.0 / MariaDB, Apache. Patrick runs XAMPP on Windows.

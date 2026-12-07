@@ -4834,3 +4834,20 @@ body.ef-entering .ef-greet-name {
   .ef-row-actions { white-space: normal; }
   .ef-row-actions form + form { margin-left: 0; }
 }
+
+/* Topic to subject area mapping (7 December 2026). Layout only. */
+.ef-map-table td { vertical-align: middle; }
+.ef-map-table td:last-child { width: 1%; white-space: nowrap; }
+.ef-map-empty {
+  margin: 0 0 var(--ef-s-3); padding: 10px 12px;
+  border: 1px dashed var(--ef-border); border-radius: var(--ef-r-md);
+}
+/* A select inside the flex row collapses to its chevron without this:
+   .ef-input is width:100%, and as a flex item that resolves to nothing,
+   so the learner could not see which subject area was selected. */
+.ef-inline-form select.ef-input-sm { width: auto; min-width: 190px; max-width: 240px; }
+
+@media (max-width: 860px) {
+  .ef-map-table td:last-child { width: auto; white-space: normal; }
+  .ef-map-table .ef-input-sm { max-width: 100%; }
+}

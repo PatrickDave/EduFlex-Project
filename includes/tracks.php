@@ -512,3 +512,295 @@ function track_delete_custom(int $userId, int $trackId): array
         ? ['ok' => false, 'error' => 'That is not one of your own examinations.']
         : ['ok' => true, 'error' => null];
 }
+
+/* =========================================================================
+   TOPIC TO SUBJECT AREA MAPPING
+
+   A detected topic is a phrase out of the learner's own reviewer, such as
+   "Set Theory Basics". A subject area is part of an examination, such as
+   "Numerical Ability". Readiness and a weighted mock examination both need to
+   know which topic belongs to which area.
+
+   THIS IS NOT A MODEL CALL, and it must never become one. Three reasons:
+
+     - Topic detection already costs quota and the brief says to leave those
+       guards alone. A second provider call per upload would double the bill
+       for a judgement a panel should be able to check by hand.
+     - It would be unexplainable. "Why is Venn Diagrams under Numerical
+       Ability?" has an answer here: the two names share a word, and the
+       learner can see the score.
+     - It would be unreliable in exactly the cases that matter, because the
+       learner can always correct it anyway.
+
+   So it is word overlap, and the honest part is the threshold: below it,
+   nothing is guessed and the topic is left for the learner to place.
+   ========================================================================= */
+
+/** Words that carry no meaning for matching a subject name. */
+const TOPIC_MAP_STOPWORDS = [
+    'and', 'or', 'of', 'the', 'a', 'an', 'in', 'on', 'for', 'to', 'with',
+    'its', 'their', 'into', 'from', 'by', 'at', 'as', 'is', 'are',
+];
+
+/**
+ * How confident the match must be before EduFlex writes it down.
+ *
+ * 0.5 means half the words of the SHORTER of the two names appear in the
+ * other. "Numerical Ability" against "Numerical Reasoning and Data" scores
+ * exactly 0.5 and maps; "Set Theory Basics" against "Mathematics" scores 0
+ * and is left unassigned, which is the right answer rather than a guess.
+ */
+const TOPIC_MAP_MIN_SCORE = 0.5;
+
+/**
+ * A name reduced to its meaningful words.
+ *
+ * @return list<string>
+ */
+function topic_map_tokens(string $name): array
+{
+    $name = mb_strtolower(trim($name));
+    // Anything that is not a letter or digit is a separator, so "Self-Directed"
+    // and "Self Directed" are the same two words.
+    $name = (string) preg_replace('/[^\p{L}\p{N}]+/u', ' ', $name);
+
+    $tokens = [];
+    foreach (preg_split('/\s+/u', trim($name)) ?: [] as $token) {
+        if ($token === '' || in_array($token, TOPIC_MAP_STOPWORDS, true)) {
+            continue;
+        }
+        $tokens[$token] = true;   // a word counts once however often it is written
+    }
+    return array_keys($tokens);
+}
+
+/**
+ * How well two names match, 0.0 to 1.0.
+ *
+ * The fraction of the SHORTER name's words that also appear in the longer
+ * one. Using the shorter as the denominator is what lets a four-word topic
+ * match a two-word subject area; dividing by the union instead would punish
+ * a topic for being descriptive.
+ */
+function topic_map_score(string $topicName, string $areaName): float
+{
+    $topic = topic_map_tokens($topicName);
+    $area  = topic_map_tokens($areaName);
+    if ($topic === [] || $area === []) {
+        return 0.0;
+    }
+    $shared = count(array_intersect($topic, $area));
+    if ($shared === 0) {
+        return 0.0;
+    }
+    return round($shared / min(count($topic), count($area)), 4);
+}
+
+/**
+ * The best subject area for a topic, or null when nothing is good enough.
+ *
+ * @param list<array<string,mixed>> $areas from track_areas()
+ * @return array{subject_area_id:int, name:string, score:float}|null
+ */
+function topic_map_suggest(string $topicName, array $areas): ?array
+{
+    $best = null;
+    foreach ($areas as $area) {
+        $score = topic_map_score($topicName, (string) $area['name']);
+        if ($score < TOPIC_MAP_MIN_SCORE) {
+            continue;
+        }
+        /* Strictly greater, so a tie keeps the FIRST area in sort order.
+           Deterministic beats arbitrary: the same reviewer must map the same
+           way every time it is read. */
+        if ($best === null || $score > $best['score']) {
+            $best = [
+                'subject_area_id' => (int) $area['subject_area_id'],
+                'name'            => (string) $area['name'],
+                'score'           => $score,
+            ];
+        }
+    }
+    return $best;
+}
+
+/**
+ * Map this learner's unmapped topics against a track.
+ *
+ * Never touches a mapping the learner made by hand. An automatic suggestion
+ * overwriting a correction would undo their work on the next upload, and they
+ * would have no way of knowing why.
+ *
+ * @return array{ok:bool, mapped:int, skipped:int, error:?string}
+ */
+function topic_map_auto(int $userId, ?int $trackId = null): array
+{
+    $fail = static fn(string $m): array =>
+        ['ok' => false, 'mapped' => 0, 'skipped' => 0, 'error' => $m];
+
+    if ($trackId === null) {
+        $active = track_active($userId);
+        if ($active === null) {
+            return $fail('Choose an examination first.');
+        }
+        $trackId = (int) $active['exam_track_id'];
+    }
+    if (track_get($trackId, $userId) === null) {
+        return $fail('That examination is not available to you.');
+    }
+
+    $areas = track_areas($trackId);
+    if ($areas === []) {
+        return $fail('That examination has no subject areas yet.');
+    }
+
+    /* Topics this learner owns that are not already placed. The LEFT JOIN is
+       what keeps a learner's own correction, and a previous automatic mapping,
+       from being redone. */
+    $stmt = db()->prepare(
+        'SELECT tp.topic_progress_id, tp.topic_name
+           FROM topic_progress tp
+      LEFT JOIN topic_subject_area m ON m.topic_progress_id = tp.topic_progress_id
+          WHERE tp.user_id = ? AND m.topic_progress_id IS NULL
+          ORDER BY tp.topic_progress_id'
+    );
+    $stmt->execute([$userId]);
+    $topics = $stmt->fetchAll();
+
+    $mapped  = 0;
+    $skipped = 0;
+    $insert  = db()->prepare(
+        'INSERT INTO topic_subject_area
+             (topic_progress_id, subject_area_id, mapped_by, mapped_at)
+         VALUES (?, ?, ?, ?)'
+    );
+
+    foreach ($topics as $topic) {
+        $best = topic_map_suggest((string) $topic['topic_name'], $areas);
+        if ($best === null) {
+            $skipped++;
+            continue;
+        }
+        try {
+            /* mapped_at from PHP, not the column default. Rule 13. */
+            $insert->execute([
+                (int) $topic['topic_progress_id'],
+                $best['subject_area_id'],
+                'auto',
+                date('Y-m-d H:i:s'),
+            ]);
+            $mapped++;
+        } catch (Throwable $e) {
+            error_log('EduFlex topic_map_auto row failed: ' . $e->getMessage());
+            $skipped++;
+        }
+    }
+
+    return ['ok' => true, 'mapped' => $mapped, 'skipped' => $skipped, 'error' => null];
+}
+
+/**
+ * The learner places a topic by hand, or clears it.
+ *
+ * Scoped twice over: the topic must be theirs, and the subject area must
+ * belong to a track they can see. Either check alone would leave a crafted
+ * POST able to file somebody else's topic.
+ *
+ * @return array{ok:bool, error:?string}
+ */
+function topic_map_set(int $userId, int $topicProgressId, ?int $subjectAreaId): array
+{
+    $fail = static fn(string $m): array => ['ok' => false, 'error' => $m];
+
+    $stmt = db()->prepare(
+        'SELECT topic_progress_id FROM topic_progress
+          WHERE topic_progress_id = ? AND user_id = ? LIMIT 1'
+    );
+    $stmt->execute([$topicProgressId, $userId]);
+    if (!$stmt->fetch()) {
+        return $fail('That topic is not yours.');
+    }
+
+    $pdo = db();
+
+    /* VALIDATE BEFORE DELETING. The first version cleared the old mapping and
+       then checked whether the new subject area was allowed, so a refused
+       request still destroyed a correct mapping the learner had made by hand.
+       A POST naming somebody else's area was enough to do it. The test
+       "learner 1's own mapping survived that attempt" is what caught it. */
+    if ($subjectAreaId !== null) {
+        $area = $pdo->prepare(
+            'SELECT a.subject_area_id
+               FROM exam_subject_area a
+               JOIN exam_track t ON t.exam_track_id = a.exam_track_id
+              WHERE a.subject_area_id = ?
+                AND (t.created_by_user_id IS NULL OR t.created_by_user_id = ?)
+              LIMIT 1'
+        );
+        $area->execute([$subjectAreaId, $userId]);
+        if (!$area->fetch()) {
+            return $fail('That subject area is not available to you.');
+        }
+    }
+
+    $pdo->prepare('DELETE FROM topic_subject_area WHERE topic_progress_id = ?')
+        ->execute([$topicProgressId]);
+
+    if ($subjectAreaId === null) {
+        return ['ok' => true, 'error' => null];   // cleared on purpose
+    }
+
+    $pdo->prepare(
+        'INSERT INTO topic_subject_area
+             (topic_progress_id, subject_area_id, mapped_by, mapped_at)
+         VALUES (?, ?, ?, ?)'
+    )->execute([$topicProgressId, $subjectAreaId, 'learner', date('Y-m-d H:i:s')]);
+
+    return ['ok' => true, 'error' => null];
+}
+
+/**
+ * Every topic this learner has, grouped by subject area of one track.
+ *
+ * The last group is always "Unassigned", and it is deliberately not hidden
+ * when empty elsewhere in the interface: a topic nobody has placed is a topic
+ * that counts towards no subject area, and that is worth seeing.
+ *
+ * @return array{areas:list<array<string,mixed>>, unassigned:list<array<string,mixed>>}
+ */
+function topic_map_overview(int $userId, int $trackId): array
+{
+    $areas  = track_areas($trackId);
+    $byArea = [];
+    foreach ($areas as $area) {
+        $area['topics'] = [];
+        $byArea[(int) $area['subject_area_id']] = $area;
+    }
+
+    $stmt = db()->prepare(
+        'SELECT tp.topic_progress_id, tp.topic_name, tp.mastery_score,
+                tp.scored_items, lr.title AS resource_title,
+                m.subject_area_id, m.mapped_by
+           FROM topic_progress tp
+           JOIN learning_resource lr ON lr.resource_id = tp.resource_id
+      LEFT JOIN topic_subject_area m ON m.topic_progress_id = tp.topic_progress_id
+          WHERE tp.user_id = ?
+          ORDER BY tp.topic_name'
+    );
+    $stmt->execute([$userId]);
+
+    $unassigned = [];
+    foreach ($stmt->fetchAll() as $row) {
+        $areaId = $row['subject_area_id'] === null ? 0 : (int) $row['subject_area_id'];
+        if ($areaId !== 0 && isset($byArea[$areaId])) {
+            $byArea[$areaId]['topics'][] = $row;
+        } else {
+            /* Either unmapped, or mapped to an area of a DIFFERENT track.
+               Showing it as unassigned here is correct: against this
+               examination, it is. */
+            $unassigned[] = $row;
+        }
+    }
+
+    return ['areas' => array_values($byArea), 'unassigned' => $unassigned];
+}

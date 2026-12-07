@@ -382,6 +382,24 @@ function topics_detect(int $resourceId, int $userId): array
         );
     }
 
+    /* Place the new topics under the subject areas of whichever examination
+       the learner is preparing for. Costs nothing: it is word overlap in PHP,
+       never a provider call, so the quota guards above are untouched.
+     *
+     * Best effort, in the same spirit as notify() above. Detection has just
+     * spent real quota and committed; a learner must not lose that because a
+     * convenience step failed. It is also safely repeatable, so the button on
+     * My Examination can run it again, and it never overwrites a mapping the
+     * learner made by hand. */
+    try {
+        require_once __DIR__ . '/tracks.php';
+        if (track_active($userId) !== null) {
+            topic_map_auto($userId);
+        }
+    } catch (Throwable $e) {
+        error_log('EduFlex topic mapping after detection failed: ' . $e->getMessage());
+    }
+
     return [
         'ok'     => true,
         'topics' => count($merged),

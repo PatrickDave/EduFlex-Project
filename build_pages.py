@@ -6102,6 +6102,110 @@ $chosenIds = array_map(static fn(array $r): int => (int) $r['exam_track_id'], $m
           </section>
         <?php endif; ?>
 
+        <?php if ($active !== null): $view = topic_map_overview($uid, (int) $active['exam_track_id']); ?>
+          <section class="ef-card">
+            <div class="ef-track-active-head">
+              <div>
+                <h3>Your topics, under this examination</h3>
+                <p class="ef-second">EduFlex places each topic it found in your uploads
+                   under a subject area by matching their words. It is a suggestion:
+                   move anything it got wrong, and it will not change it back.</p>
+              </div>
+              <form method="post" action="actions/track_remap.php" style="margin:0;">
+                <?= csrf_field() ?>
+                <button class="ef-btn ef-btn-sm" type="submit">Re-check unplaced topics</button>
+              </form>
+            </div>
+
+            <?php $allAreas = track_areas((int) $active['exam_track_id']); ?>
+            <?php
+            /* One select, reused for every row. Written once here so the
+               markup for a topic row stays short and the options cannot
+               drift between the placed and unplaced lists. */
+            $areaSelect = static function (array $topic) use ($allAreas): string {
+                $out = '<select class="ef-input ef-input-sm" name="subject_area_id">'
+                     . '<option value="">Unassigned</option>';
+                foreach ($allAreas as $a) {
+                    $sel = (int) ($topic['subject_area_id'] ?? 0) === (int) $a['subject_area_id'];
+                    $out .= sprintf('<option value="%d"%s>%s</option>',
+                        (int) $a['subject_area_id'],
+                        $sel ? ' selected' : '',
+                        e((string) $a['name']));
+                }
+                return $out . '</select>';
+            };
+            ?>
+
+            <?php foreach ($view['areas'] as $area): ?>
+              <h4 class="ef-track-cat">
+                <?= e((string) $area['name']) ?>
+                &middot; <?= number_format((float) $area['weight_percent'], 2) ?>%
+                &middot; <?= count($area['topics']) ?> topic<?= count($area['topics']) === 1 ? '' : 's' ?>
+              </h4>
+              <?php if ($area['topics'] === []): ?>
+                <p class="ef-second ef-map-empty">Nothing of yours covers this yet.
+                   Upload material on this subject, or move a topic here.</p>
+              <?php else: ?>
+                <table class="ef-table ef-map-table">
+                  <tbody>
+                    <?php foreach ($area['topics'] as $topic): ?>
+                      <tr>
+                        <td>
+                          <?= e((string) $topic['topic_name']) ?>
+                          <?php if ((string) $topic['mapped_by'] === 'learner'): ?>
+                            <span class="ef-chip ef-chip-ok">You placed this</span>
+                          <?php endif; ?>
+                          <br><span class="ef-second"><?= e((string) $topic['resource_title']) ?></span>
+                        </td>
+                        <td class="ef-row-actions">
+                          <form method="post" action="actions/track_map.php" class="ef-inline-form">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="topic_progress_id"
+                                   value="<?= (int) $topic['topic_progress_id'] ?>">
+                            <?= $areaSelect($topic) ?>
+                            <button class="ef-btn ef-btn-sm" type="submit">Move</button>
+                          </form>
+                        </td>
+                      </tr>
+                    <?php endforeach; ?>
+                  </tbody>
+                </table>
+              <?php endif; ?>
+            <?php endforeach; ?>
+
+            <?php /* Never hidden when empty elsewhere: a topic nobody has placed
+                     counts towards no subject area, and that is worth seeing. */ ?>
+            <h4 class="ef-track-cat">Unassigned &middot; <?= count($view['unassigned']) ?></h4>
+            <?php if ($view['unassigned'] === []): ?>
+              <p class="ef-second ef-map-empty">Every topic is placed.</p>
+            <?php else: ?>
+              <p class="ef-second">These did not match any subject area closely enough
+                 for EduFlex to place them, so it left them to you rather than guessing.</p>
+              <table class="ef-table ef-map-table">
+                <tbody>
+                  <?php foreach ($view['unassigned'] as $topic): ?>
+                    <tr>
+                      <td>
+                        <?= e((string) $topic['topic_name']) ?>
+                        <br><span class="ef-second"><?= e((string) $topic['resource_title']) ?></span>
+                      </td>
+                      <td class="ef-row-actions">
+                        <form method="post" action="actions/track_map.php" class="ef-inline-form">
+                          <?= csrf_field() ?>
+                          <input type="hidden" name="topic_progress_id"
+                                 value="<?= (int) $topic['topic_progress_id'] ?>">
+                          <?= $areaSelect($topic) ?>
+                          <button class="ef-btn ef-btn-sm" type="submit">Place</button>
+                        </form>
+                      </td>
+                    </tr>
+                  <?php endforeach; ?>
+                </tbody>
+              </table>
+            <?php endif; ?>
+          </section>
+        <?php endif; ?>
+
         <?php if ($mine !== []): ?>
           <section class="ef-card">
             <h3>Your examinations</h3>

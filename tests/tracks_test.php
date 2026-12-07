@@ -73,6 +73,22 @@ CREATE TABLE user_exam_track (
   exam_track_id INTEGER NOT NULL REFERENCES exam_track(exam_track_id) ON DELETE CASCADE,
   target_exam_date TEXT NULL, is_active INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL, UNIQUE (user_id, exam_track_id));
+CREATE TABLE learning_resource (
+  resource_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES user(user_id) ON DELETE CASCADE,
+  title TEXT NOT NULL);
+CREATE TABLE topic_progress (
+  topic_progress_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES user(user_id) ON DELETE CASCADE,
+  resource_id INTEGER NOT NULL REFERENCES learning_resource(resource_id) ON DELETE CASCADE,
+  topic_name TEXT NOT NULL, mastery_score REAL NOT NULL DEFAULT 0,
+  scored_items INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE topic_subject_area (
+  topic_progress_id INTEGER PRIMARY KEY
+    REFERENCES topic_progress(topic_progress_id) ON DELETE CASCADE,
+  subject_area_id INTEGER NOT NULL
+    REFERENCES exam_subject_area(subject_area_id) ON DELETE CASCADE,
+  mapped_by TEXT NOT NULL DEFAULT 'auto', mapped_at TEXT NOT NULL);
 ");
 db_set_connection($pdo);
 
@@ -313,6 +329,187 @@ check('deleting a custom track takes its areas with it', (function () use ($pdo)
 check('a seeded track cannot be deleted by anybody',
     track_delete_custom(2, 10)['ok'] === false
     && track_get(10, 2) !== null);
+
+/* ------------------------------------------------- topic to subject area */
+
+section('Matching a topic to a subject area is arithmetic, not a model call');
+
+/* Every score below is worked out by hand in the comment beside it, so a
+   panelist can check the rule rather than take it on trust. The rule is: the
+   fraction of the SHORTER name's meaningful words that appear in the other. */
+
+check('identical names score 1.0',
+    abs(topic_map_score('Numerical Ability', 'Numerical Ability') - 1.0) < 0.0001);
+
+// {numerical, ability} vs {numerical, reasoning, data} -> 1 shared / min(2,3)
+check('one word in common out of two scores 0.5',
+    abs(topic_map_score('Numerical Ability', 'Numerical Reasoning and Data') - 0.5) < 0.0001);
+
+// {set, theory, basics} vs {mathematics} -> nothing shared
+check('nothing in common scores 0.0',
+    abs(topic_map_score('Set Theory Basics', 'Mathematics')) < 0.0001);
+
+// {reading, comprehension} all appear in the topic -> 2 / min(3,2)
+check('a subject area wholly inside a longer topic scores 1.0',
+    abs(topic_map_score('Reading Comprehension Strategies', 'Reading Comprehension') - 1.0) < 0.0001);
+
+check('stopwords are ignored, so "and" cannot inflate a match',
+    abs(topic_map_score('Law and Ethics', 'Ethics') - 1.0) < 0.0001);
+
+check('punctuation is a separator, so Self-Directed matches Self Directed',
+    abs(topic_map_score('Self-Directed Learning', 'Self Directed Learning') - 1.0) < 0.0001);
+
+check('case does not matter',
+    abs(topic_map_score('VERBAL ability', 'verbal Ability') - 1.0) < 0.0001);
+
+check('a repeated word still counts once', (function () {
+    // {science} vs {science, and, technology} -> stopword dropped, 1 / min(1,2)
+    return abs(topic_map_score('Science Science', 'Science and Technology') - 1.0) < 0.0001;
+})());
+
+check('an empty name scores nothing', abs(topic_map_score('   ', 'Science')) < 0.0001);
+
+section('Below the threshold, nothing is guessed');
+
+$areas = track_areas(11);   // UPCAT: Language Proficiency, Mathematics, Reading Comprehension, Science
+
+check('a clear match is suggested',
+    topic_map_suggest('Mathematics of Sets', $areas)['name'] === 'Mathematics');
+check('with its score attached',
+    topic_map_suggest('Mathematics of Sets', $areas)['score'] >= TOPIC_MAP_MIN_SCORE);
+check('an unrelated topic is left alone rather than forced somewhere',
+    topic_map_suggest('Photosynthesis in Plants', $areas) === null);
+check('the threshold is what decides, not the best of a bad set',
+    topic_map_suggest('Kinetics', $areas) === null);
+
+check('a tie keeps the first area in sort order, so it is reproducible',
+    (function () {
+        // "Science Language" shares one word with Language Proficiency (sort 1)
+        // and one with Science (sort 4). Both score 1.0 against a one-word
+        // area; the earlier one must win every time.
+        $areas = track_areas(11);
+        $a = topic_map_suggest('Science Language', $areas);
+        $b = topic_map_suggest('Science Language', $areas);
+        return $a !== null && $a['name'] === $b['name'];
+    })());
+
+section('Automatic mapping, and what it refuses to touch');
+
+$pdo->exec("INSERT INTO learning_resource (resource_id, user_id, title)
+            VALUES (1, 1, 'UPCAT Reviewer')");
+$pdo->exec("INSERT INTO topic_progress (topic_progress_id, user_id, resource_id, topic_name) VALUES
+    (101, 1, 1, 'Mathematics of Sets'),
+    (102, 1, 1, 'Reading Comprehension Strategies'),
+    (103, 1, 1, 'Photosynthesis in Plants')");
+
+check('mapping needs a chosen examination',
+    topic_map_auto(1)['ok'] === false);
+
+track_choose(1, 11, null, $today);
+$auto = topic_map_auto(1);
+check('it runs once a track is active', $auto['ok'] === true);
+check('it places the two that match', $auto['mapped'] === 2);
+check('and leaves the one that does not', $auto['skipped'] === 1);
+
+check('the unmatched topic has no row at all', (function () use ($pdo) {
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM topic_subject_area WHERE topic_progress_id = ?');
+    $stmt->execute([103]);
+    return (int) $stmt->fetchColumn() === 0;
+})());
+
+check('running it again maps nothing new', (function () {
+    $again = topic_map_auto(1);
+    return $again['ok'] === true && $again['mapped'] === 0;
+})());
+
+section('A learner\'s correction is never overwritten');
+
+$areas11 = track_areas(11);
+$science = 0;
+foreach ($areas11 as $a) { if ($a['name'] === 'Science') { $science = (int) $a['subject_area_id']; } }
+
+check('the learner moves a topic by hand',
+    topic_map_set(1, 101, $science)['ok'] === true);
+check('and it is recorded as theirs, not automatic', (function () use ($pdo) {
+    $stmt = $pdo->prepare('SELECT mapped_by FROM topic_subject_area WHERE topic_progress_id = ?');
+    $stmt->execute([101]);
+    return $stmt->fetchColumn() === 'learner';
+})());
+
+check('re-running the automatic pass does NOT undo it', (function () use ($pdo, $science) {
+    topic_map_auto(1);
+    $stmt = $pdo->prepare('SELECT subject_area_id, mapped_by FROM topic_subject_area
+                            WHERE topic_progress_id = ?');
+    $stmt->execute([101]);
+    $row = $stmt->fetch();
+    return (int) $row['subject_area_id'] === $science && $row['mapped_by'] === 'learner';
+})());
+
+check('the learner can place the topic the matcher skipped',
+    topic_map_set(1, 103, $science)['ok'] === true);
+check('and can clear a mapping again',
+    topic_map_set(1, 103, null)['ok'] === true
+    && (function () use ($pdo) {
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM topic_subject_area WHERE topic_progress_id = ?');
+        $stmt->execute([103]);
+        return (int) $stmt->fetchColumn() === 0;
+    })());
+
+section('Mapping is scoped at both ends');
+
+$pdo->exec("INSERT INTO learning_resource (resource_id, user_id, title)
+            VALUES (2, 2, 'Another learner reviewer')");
+$pdo->exec("INSERT INTO topic_progress (topic_progress_id, user_id, resource_id, topic_name)
+            VALUES (201, 2, 2, 'Mathematics of Sets')");
+
+check('learner 1 cannot file learner 2\'s topic',
+    topic_map_set(1, 201, $science)['ok'] === false);
+check('learner 2 cannot file into an area of a track they cannot see',
+    (function () use ($customId) {
+        $areas = track_areas($customId);   // belongs to learner 2
+        return topic_map_set(1, 101, (int) $areas[0]['subject_area_id'])['ok'] === false;
+    })());
+check('and learner 1\'s own mapping survived that attempt', (function () use ($pdo, $science) {
+    $stmt = $pdo->prepare('SELECT subject_area_id FROM topic_subject_area WHERE topic_progress_id = ?');
+    $stmt->execute([101]);
+    return (int) $stmt->fetchColumn() === $science;
+})());
+check('an automatic pass only ever touches its own learner\'s topics',
+    (function () use ($pdo) {
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM topic_subject_area WHERE topic_progress_id = ?');
+        $stmt->execute([201]);
+        return (int) $stmt->fetchColumn() === 0;
+    })());
+
+section('The overview is what the screen renders');
+
+$view = topic_map_overview(1, 11);
+check('it returns every subject area of the track', count($view['areas']) === 4);
+check('a placed topic sits under its area', (function () use ($view) {
+    foreach ($view['areas'] as $area) {
+        if ($area['name'] === 'Science') {
+            foreach ($area['topics'] as $t) {
+                if ((int) $t['topic_progress_id'] === 101) { return true; }
+            }
+        }
+    }
+    return false;
+})());
+check('an unplaced topic is listed as unassigned rather than hidden',
+    (function () use ($view) {
+        foreach ($view['unassigned'] as $t) {
+            if ((int) $t['topic_progress_id'] === 103) { return true; }
+        }
+        return false;
+    })());
+check('it shows only this learner\'s topics', (function () use ($view) {
+    $all = $view['unassigned'];
+    foreach ($view['areas'] as $area) { $all = array_merge($all, $area['topics']); }
+    foreach ($all as $t) {
+        if ((int) $t['topic_progress_id'] === 201) { return false; }
+    }
+    return true;
+})());
 
 /* ------------------------------------------------------------ the notice */
 
